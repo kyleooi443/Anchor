@@ -10,8 +10,10 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 use core_graphics::geometry::{CGPoint, CGSize};
 use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll};
-use objc2_foundation::NSString;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
+use objc2::AnyThread;
+use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
+    NSGraphicsContext, NSRunningApplication, NSWorkspace};
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -80,6 +82,39 @@ fn vscode_cli() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
     let mine = format!("{home}/{cli}");
     if std::path::Path::new(&mine).exists() { mine } else { format!("/{cli}") }
+}
+
+/// The bundle of a running app, or of an installed one found by name as `open -a` does.
+fn app_path(app: &str) -> Option<objc2::rc::Retained<NSString>> {
+    // VS Code calls itself Code only while it runs.
+    let name = if app == "Code" { "Visual Studio Code" } else { app };
+    regular_apps().into_iter().find(|(running, ..)| running == app)
+        .and_then(|(_, _, running)| running.bundleURL()?.path())
+        .or_else(|| {
+            if name.contains('/') { return None; } // it would be taken as a path
+            #[allow(deprecated)] // the replacement wants a bundle id, and groups save names
+            NSWorkspace::sharedWorkspace().fullPathForApplication(&NSString::from_str(name))
+        })
+}
+
+/// The app's icon as a PNG.
+pub fn app_icon(app: &str) -> Option<Vec<u8>> {
+    const SIDE: isize = 64;
+    objc2::rc::autoreleasepool(|_| {
+        let icon = NSWorkspace::sharedWorkspace().iconForFile(&*app_path(app)?);
+        let bitmap = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(), std::ptr::null_mut(), SIDE, SIDE, 8, 4, true, false, NSDeviceRGBColorSpace, 0, 0)
+        }?;
+        let context = NSGraphicsContext::graphicsContextWithBitmapImageRep(&bitmap)?;
+        // The current context belongs to this thread, so this is safe off the main one.
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&context));
+        icon.drawInRect(NSRect::new(NSPoint::ZERO, NSSize::new(SIDE as f64, SIDE as f64)));
+        NSGraphicsContext::restoreGraphicsState_class();
+        let png = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) };
+        Some(png?.to_vec())
+    })
 }
 
 fn attribute(element: &CFType, name: &str) -> Option<CFType> {
@@ -520,5 +555,20 @@ mod tests {
     fn a_script_that_hangs_is_stopped() {
         let hang = "function run() { delay(30); }";
         assert!(chrome_script(hang, &[], Duration::from_millis(300)).unwrap_err().contains("in time"));
+    }
+
+    #[test]
+    fn an_app_has_a_real_icon_and_an_unknown_name_has_none() {
+        for app in ["Finder", "Terminal"] {
+            let bytes = app_icon(app).unwrap();
+            let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+            let mut pixels = vec![0; image.output_buffer_size().unwrap()];
+            image.next_frame(&mut pixels).unwrap();
+            assert_eq!((image.info().width, image.info().height), (64, 64));
+            assert!(pixels.iter().any(|b| *b != pixels[0]), "{app} is blank");
+        }
+        for name in ["", "No Such App", "/etc/hosts", "/etc", "../../etc"] {
+            assert!(app_icon(name).is_none(), "{name}");
+        }
     }
 }

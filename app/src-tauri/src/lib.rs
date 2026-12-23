@@ -6,8 +6,9 @@ pub mod platform;
 pub mod switcher;
 mod tray;
 
+use base64::prelude::*;
 use commands::{Core, GroupView, Row};
-use model::Group;
+use model::{Group, Item};
 use platform::{Browser, Platform};
 use serde::Serialize;
 use std::sync::Mutex;
@@ -15,9 +16,9 @@ use switcher::Handle;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(target_os = "macos")]
-use platform::mac::{Chrome, Mac as Native};
+use platform::mac::{app_icon, Chrome, Mac as Native};
 #[cfg(target_os = "windows")]
-use platform::windows::Win as Native;
+use platform::windows::{app_icon, Win as Native};
 
 /// The extension connection, or why it could not be started.
 #[cfg(target_os = "windows")]
@@ -217,6 +218,14 @@ async fn pick_path(handle: AppHandle, file: bool) -> Result<Option<String>, Stri
     blocking(handle, move |_, _| pick(file)).await?
 }
 
+/// The icon of the app that shows this item, as an address for an image. None if it cannot be found.
+#[tauri::command]
+async fn item_icon(handle: AppHandle, item: Item) -> Result<Option<String>, String> {
+    blocking(handle, move |_, _| {
+        app_icon(matching::app_of(&item)).map(|png| format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png)))
+    }).await
+}
+
 fn show(handle: &AppHandle) {
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.show();
@@ -230,7 +239,7 @@ pub fn run() {
         // Two copies would fight over Chrome and the groups file.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, open_group, close_group, pick_path, open_settings])
+        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, open_group, close_group, pick_path, open_settings, item_icon])
         .setup(|app| {
             let dir = chrome::data_dir();
             app.manage(App {

@@ -52,6 +52,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "accessibility-sys",
+ "base64 0.23.1",
  "core-foundation",
  "core-graphics",
  "getrandom 0.3.4",
@@ -59,6 +60,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
+ "png",
  "serde",
  "serde_json",
  "tauri",

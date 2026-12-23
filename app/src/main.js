@@ -30,11 +30,16 @@ const ICONS = {
   App: '<rect x="2" y="3" width="14" height="12" rx="2.5"/><path d="M2 6.5h14"/>',
 };
 
-function icon(kind) {
+const appIcons = new Map(); // app: promise of its image address, or null
+
+function icon(item) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 18 18");
   svg.setAttribute("aria-hidden", "true");
-  svg.innerHTML = ICONS[kind];
+  svg.innerHTML = ICONS[item.kind];
+  const app = "app" in item ? `App ${item.app}` : item.kind;
+  if (!appIcons.has(app)) appIcons.set(app, invoke("item_icon", { item }).catch(() => null));
+  appIcons.get(app).then((src) => { if (src) svg.replaceWith(el("img", undefined, { src, alt: "" })); });
   return svg;
 }
 
@@ -129,7 +134,7 @@ function groupDetail({ group, status, problem }) {
   const items = el("ul", undefined, { className: "card" });
   items.append(...group.items.map(({ item }) => {
     const li = el("li", undefined, { className: "row" });
-    li.append(icon(item.kind), words(...describe(item)));
+    li.append(icon(item), words(...describe(item)));
     return li;
   }));
   if (!problem) return [header, items];
@@ -162,7 +167,7 @@ function itemRow(row) {
   const [name, detail] = describe(item);
   const others = listing.groups.filter(({ group }) => group.id !== editing.id && row.used_by?.includes(group.id));
   const used = others.length ? `Used by ${others.map(({ group }) => group.name).join(", ")}` : "";
-  label.append(box, icon(item.kind), words(name, [detail, row.title, used].filter(Boolean).join(" · ")));
+  label.append(box, icon(item), words(name, [detail, row.title, used].filter(Boolean).join(" · ")));
   if (key) {
     label.append(button("Change…", async () => {
       const path = await run("pick_path", { file: key === "path" });

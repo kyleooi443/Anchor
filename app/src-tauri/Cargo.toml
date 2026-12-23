@@ -24,6 +24,8 @@ serde_json = "1"
 interprocess = "2"
 tauri-plugin-single-instance = "2"
 getrandom = "0.3"
+base64 = "0.23"
+png = "0.18"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
@@ -47,6 +49,7 @@ widestring = "1"
 windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
     "Win32_System_Com",
     "Win32_System_Threading",
     "Win32_UI_Shell",

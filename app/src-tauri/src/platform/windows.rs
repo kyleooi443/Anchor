@@ -79,8 +79,21 @@ fn pick(item: &Item, windows: &[Window], before: &HashSet<WindowId>, settled: bo
     }
 }
 
+/// GDI's blue-first pixels as a PNG.
+/// shortcut: None for an icon without an alpha channel, whose alpha is all 0; read its mask if such apps matter.
+fn encode(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
+    if pixels.chunks_exact(4).all(|p| p[3] == 0) { return None; }
+    for p in pixels.chunks_exact_mut(4) { p.swap(0, 2); }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header().ok()?.write_image_data(&pixels).ok()?;
+    Some(out)
+}
+
 #[cfg(windows)]
-pub use win32::Win;
+pub use win32::{app_icon, Win};
 
 #[cfg(windows)]
 mod win32 {
@@ -92,9 +105,10 @@ mod win32 {
     use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
+    use windows::Win32::UI::Shell::{IVirtualDesktopManager, SHDefExtractIconW, ShellExecuteW, VirtualDesktopManager};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     #[derive(Default)]
@@ -201,6 +215,44 @@ mod win32 {
             .filter_map(|(var, rest)| Some(Path::new(&std::env::var_os(var)?).join(rest).to_string_lossy().into_owned()))
             .chain(known.get("Code").cloned())
             .find(|p| Path::new(p).is_file())
+    }
+
+    /// The app's icon as a PNG. The name never becomes a path: it can be a title that a web page chose.
+    pub fn app_icon(app: &str) -> Option<Vec<u8>> {
+        let seen = known();
+        let exe = if app == "Code" { vscode_exe(&seen)? } else { seen.get(app)?.clone() };
+        unsafe {
+            let mut icon = HICON::default();
+            let _ = SHDefExtractIconW(&HSTRING::from(exe), 0, 0, Some(&mut icon), None, 64);
+            if icon.is_invalid() { return None; }
+            let mut parts = ICONINFO::default();
+            let found = GetIconInfo(icon, &mut parts);
+            let _ = DestroyIcon(icon);
+            found.ok()?;
+            let png = bitmap_png(parts.hbmColor);
+            // GetIconInfo made copies; a black and white icon has no colour one, which is fine to delete.
+            let _ = DeleteObject(parts.hbmColor.into());
+            let _ = DeleteObject(parts.hbmMask.into());
+            png
+        }
+    }
+
+    fn bitmap_png(bitmap: HBITMAP) -> Option<Vec<u8>> {
+        unsafe {
+            let mut size = BITMAP::default();
+            if GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some(&mut size as *mut _ as *mut _)) == 0 { return None; }
+            let (width, height) = (size.bmWidth as u32, size.bmHeight as u32);
+            let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: size.bmWidth,
+                biHeight: -size.bmHeight, // negative: top row first
+                biPlanes: 1, biBitCount: 32, ..Default::default()
+            }, ..Default::default() };
+            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            let screen = GetDC(None);
+            let rows = GetDIBits(screen, bitmap, 0, height, Some(pixels.as_mut_ptr() as *mut _), &mut info, DIB_RGB_COLORS);
+            ReleaseDC(None, screen);
+            if rows as u32 == height { encode(pixels, width, height) } else { None }
+        }
     }
 
     impl Platform for Win {
@@ -382,5 +434,16 @@ mod tests {
         let w = [window(1, "Slack", "a"), window(2, "Slack", "b")];
         assert_eq!(pick(&item, &w, &before(&[1]), false), Some(WindowId(2)));
         assert_eq!(pick(&item, &w, &before(&[1, 2]), false), Some(WindowId(1)));
+    }
+
+    #[test]
+    fn an_icon_is_encoded_red_first_and_never_invisible() {
+        let bytes = encode(vec![1, 2, 3, 255, 4, 5, 6, 0], 2, 1).unwrap();
+        let mut image = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+        let mut pixels = vec![0; image.output_buffer_size().unwrap()];
+        image.next_frame(&mut pixels).unwrap();
+        assert_eq!((image.info().width, image.info().height), (2, 1));
+        assert_eq!(pixels, [3, 2, 1, 255, 6, 5, 4, 0]);
+        assert_eq!(encode(vec![1, 2, 3, 0], 1, 1), None);
     }
 }
