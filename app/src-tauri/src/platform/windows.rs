@@ -1,0 +1,383 @@
+//! Windows. The pure parts compile everywhere so they can be tested on Mac.
+use super::{Window, WindowId};
+use crate::matching::{find_window, Match};
+use crate::model::Item;
+use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+#[derive(Debug, PartialEq)]
+enum Launch { Run(String, Vec<String>), Shell(&'static str, String) }
+
+// Split by hand: Path does not treat '\' as a separator on Mac.
+fn app_name(exe: &str) -> String {
+    let file = exe.rsplit(['\\', '/']).next().unwrap_or(exe);
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+    match stem.to_ascii_lowercase().as_str() {
+        "code" => "Code",
+        "windowsterminal" => "Terminal",
+        "explorer" => "Finder",
+        "chrome" => "Google Chrome",
+        _ => stem,
+    }.into()
+}
+
+/// `code` is Code.exe, `known` maps app names to the exe paths seen so far.
+fn command(item: &Item, code: Option<&str>, known: &HashMap<String, String>) -> Result<Launch, String> {
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    Ok(match item {
+        // Code.exe, not Code.cmd: a batch file would send the folder through cmd.exe.
+        Item::VsCode { folder } => Launch::Run(
+            code.ok_or("VS Code was not found")?.into(), vec!["-n".into(), text(folder)]),
+        Item::Terminal { folder } => {
+            let name: String = folder.file_name().unwrap_or_default().to_string_lossy()
+                .chars().filter(|c| c.is_alphanumeric() || *c == '-' || *c == '_').collect();
+            let mut hash = DefaultHasher::new();
+            folder.hash(&mut hash);
+            // wt splits its arguments at ';' and runs what follows as a command.
+            Launch::Run("wt".into(), vec!["-w".into(), format!("wg-{name}-{:x}", hash.finish()),
+                "-d".into(), text(folder).replace(';', r"\;")])
+        }
+        // ShellExecute takes the path whole: explorer.exe would split it at commas.
+        Item::FileManager { folder } => Launch::Shell("explore", text(folder)),
+        Item::Document { path, .. } => Launch::Shell("open", text(path)),
+        Item::App { app } => Launch::Shell("open", match app.as_str() {
+            "Google Chrome" => "chrome.exe".into(),
+            "Terminal" => "wt.exe".into(),
+            "Finder" => "explorer.exe".into(),
+            "Code" => code.ok_or("VS Code was not found")?.into(),
+            other => known.get(other).cloned().unwrap_or_else(|| format!("{other}.exe")),
+        }),
+        Item::Chrome { .. } => return Err("Chrome opens through the extension".into()),
+    })
+}
+
+/// The window that opening `item` produced. `before` holds the ids that existed before it.
+/// Windows does not tell which file or folder a window shows, so this goes by newness and title.
+fn pick(item: &Item, windows: &[Window], before: &HashSet<WindowId>) -> Option<WindowId> {
+    fn one<'a>(mut found: impl Iterator<Item = &'a Window>) -> Option<WindowId> {
+        let first = found.next()?;
+        found.next().is_none().then_some(first.id)
+    }
+    let fresh = || windows.iter().filter(|w| !before.contains(&w.id));
+    let file_name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+    match item {
+        Item::Chrome { .. } => None,
+        Item::VsCode { .. } => match find_window(item, windows) {
+            Match::One(id) => Some(id),
+            _ => match find_window(item, &fresh().cloned().collect::<Vec<_>>()) {
+                Match::One(id) => Some(id),
+                _ => None,
+            },
+        },
+        Item::Terminal { .. } => one(fresh().filter(|w| w.app == "Terminal")),
+        Item::FileManager { folder } => {
+            let name = file_name(folder)?;
+            one(fresh().filter(|w| w.app == "Finder")).or_else(|| one(windows.iter().filter(|w| {
+                w.app == "Finder" && (w.title == name || w.title.starts_with(&format!("{name} - ")))
+            })))
+        }
+        // Never a window without the file's name: it could be anything, and would be closed later.
+        Item::Document { path, .. } => {
+            let stem = path.file_stem()?.to_string_lossy().into_owned();
+            let full = file_name(path)?;
+            one(fresh().filter(|w| w.title.contains(&stem)))
+                .or_else(|| one(windows.iter().filter(|w| w.title.contains(&full))))
+        }
+        Item::App { app } => one(fresh().filter(|w| &w.app == app))
+            .or_else(|| windows.iter().find(|w| &w.app == app).map(|w| w.id)),
+    }
+}
+
+#[cfg(windows)]
+pub use win32::Win;
+
+#[cfg(windows)]
+mod win32 {
+    use super::*;
+    use crate::model::Rect;
+    use crate::platform::Platform;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::Shell::{IVirtualDesktopManager, ShellExecuteW, VirtualDesktopManager};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    #[derive(Default)]
+    pub struct Win { before: Mutex<HashSet<WindowId>> }
+
+    fn hwnd(id: WindowId) -> HWND { HWND(id.0 as usize as *mut _) }
+
+    /// True when Windows cannot say.
+    fn on_current_desktop(window: HWND) -> bool {
+        unsafe {
+            // Already initialised on this thread is fine.
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL)
+                .and_then(|m| m.IsWindowOnCurrentVirtualDesktop(window))
+                .map_or(true, |on| on.as_bool())
+        }
+    }
+
+    unsafe extern "system" fn collect(window: HWND, out: LPARAM) -> BOOL {
+        unsafe { (*(out.0 as *mut Vec<HWND>)).push(window) };
+        true.into()
+    }
+
+    fn exe_path(pid: u32) -> Option<String> {
+        unsafe {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let mut buffer = [0u16; 1024];
+            let mut length = buffer.len() as u32;
+            let found = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buffer.as_mut_ptr()), &mut length);
+            let _ = CloseHandle(process);
+            found.ok()?;
+            Some(String::from_utf16_lossy(&buffer[..length as usize]))
+        }
+    }
+
+    /// A taskbar-style window, as (app, exe, title).
+    fn describe(window: HWND) -> Option<(String, String, String)> {
+        unsafe {
+            if !IsWindowVisible(window).as_bool()
+                || GetWindow(window, GW_OWNER).is_ok_and(|o| !o.is_invalid())
+                || GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
+                return None;
+            }
+            let mut buffer = [0u16; 512];
+            let length = GetWindowTextW(window, &mut buffer) as usize;
+            if length == 0 { return None; }
+            let title = String::from_utf16_lossy(&buffer[..length]);
+            // Cloaked here but on this desktop: a suspended ghost. On another desktop: keep it.
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4);
+            if cloaked != 0 && on_current_desktop(window) { return None; }
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            if pid == std::process::id() { return None; }
+            let exe = exe_path(pid)?;
+            let mut app = app_name(&exe);
+            if app == "Finder" {
+                // explorer.exe also owns the desktop and taskbar.
+                let length = GetClassNameW(window, &mut buffer) as usize;
+                if String::from_utf16_lossy(&buffer[..length]) != "CabinetWClass" { return None; }
+            }
+            // Store apps all run inside one host process; the title is their only name.
+            if app == "ApplicationFrameHost" { app = title.clone(); }
+            Some((app, exe, title))
+        }
+    }
+
+    fn frame(window: HWND) -> Rect {
+        let mut r = RECT::default();
+        unsafe {
+            if IsIconic(window).as_bool() {
+                let mut placement = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+                if GetWindowPlacement(window, &mut placement).is_ok() { r = placement.rcNormalPosition; }
+            } else {
+                let _ = GetWindowRect(window, &mut r);
+            }
+        }
+        Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }
+    }
+
+    // Exe paths are kept on disk so a saved app can be opened after it has quit.
+    fn known_file() -> PathBuf { crate::chrome::data_dir().join("apps.json") }
+
+    fn known() -> HashMap<String, String> {
+        std::fs::read_to_string(known_file()).ok()
+            .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    fn vscode_exe(known: &HashMap<String, String>) -> Option<String> {
+        [("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"), ("ProgramFiles", r"Microsoft VS Code\Code.exe")]
+            .iter()
+            .filter_map(|(var, rest)| Some(Path::new(&std::env::var_os(var)?).join(rest).to_string_lossy().into_owned()))
+            .chain(known.get("Code").cloned())
+            .find(|p| Path::new(p).is_file())
+    }
+
+    impl Platform for Win {
+        fn windows(&self) -> Result<Vec<Window>, String> {
+            let mut handles: Vec<HWND> = Vec::new();
+            unsafe { EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize)) }
+                .map_err(|e| e.to_string())?;
+            let mut seen = known();
+            let mut changed = false;
+            let mut out = Vec::new();
+            for handle in handles {
+                let Some((app, exe, title)) = describe(handle) else { continue };
+                if app_name(&exe) != "ApplicationFrameHost" && seen.get(&app) != Some(&exe) {
+                    seen.insert(app.clone(), exe);
+                    changed = true;
+                }
+                // Tabs cannot be counted without UI Automation.
+                out.push(Window { id: WindowId(handle.0 as usize as u64), app, title,
+                    document: None, frame: frame(handle), tabs: 1 });
+            }
+            if changed {
+                // Losing this only costs reopening an app by name.
+                let _ = serde_json::to_string(&seen).map(|t| std::fs::write(known_file(), t));
+            }
+            Ok(out)
+        }
+
+        fn open(&self, item: &Item) -> Result<(), String> {
+            let seen = known();
+            let launch = command(item, vscode_exe(&seen).as_deref(), &seen)?;
+            *self.before.lock().unwrap() = self.windows()?.iter().map(|w| w.id).collect();
+            match launch {
+                Launch::Run(program, args) => std::process::Command::new(&program).args(&args)
+                    // Set when started from a VS Code terminal; Code.exe would then act as plain Node.
+                    .env_remove("ELECTRON_RUN_AS_NODE")
+                    .spawn().map(|_| ()).map_err(|e| format!("{program}: {e}")),
+                Launch::Shell(verb, target) => {
+                    let result = unsafe {
+                        ShellExecuteW(None, &HSTRING::from(verb), &HSTRING::from(target.as_str()),
+                            PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+                    };
+                    // ShellExecute reports success as a value above 32.
+                    (result.0 as usize > 32).then_some(()).ok_or_else(|| format!("could not open {target}"))
+                }
+            }
+        }
+
+        fn wait_for(&self, item: &Item, timeout: Duration) -> Result<WindowId, String> {
+            let before = self.before.lock().unwrap().clone();
+            let start = Instant::now();
+            while start.elapsed() < timeout {
+                if let Some(id) = pick(item, &self.windows()?, &before) { return Ok(id); }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            Err("its window did not appear".into())
+        }
+
+        fn place(&self, id: WindowId, to: Rect) -> Result<(), String> {
+            let window = hwnd(id);
+            if !on_current_desktop(window) {
+                return Err("its window is on another desktop; not moved".into());
+            }
+            unsafe {
+                if IsIconic(window).as_bool() || IsZoomed(window).as_bool() {
+                    let _ = ShowWindow(window, SW_RESTORE);
+                }
+                SetWindowPos(window, None, to.x, to.y, to.w, to.h, SWP_NOZORDER | SWP_NOACTIVATE)
+            }.map_err(|_| "the app would not move its window".into())
+        }
+
+        fn close(&self, id: WindowId) -> Result<(), String> {
+            let window = hwnd(id);
+            unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }
+                .map_err(|e| format!("could not close the window: {e}"))?;
+            let start = Instant::now();
+            // Hidden counts as closed: some apps go to the tray.
+            while unsafe { IsWindow(Some(window)).as_bool() && IsWindowVisible(window).as_bool() } {
+                if start.elapsed() > Duration::from_secs(10) {
+                    return Err("still open; it may be asking you to save".into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            Ok(())
+        }
+
+        // Windows apps exit with their last window. Those that stay in the tray are left
+        // running: the only way past that would be to force them.
+        fn quit_if_no_windows(&self, _app: &str) {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Rect;
+
+    fn known() -> HashMap<String, String> { HashMap::from([("Slack".into(), r"C:\s\slack.exe".into())]) }
+    fn run(program: &str, args: &[&str]) -> Launch {
+        Launch::Run(program.into(), args.iter().map(|a| a.to_string()).collect())
+    }
+    fn window(id: u64, app: &str, title: &str) -> Window {
+        Window { id: WindowId(id), app: app.into(), title: title.into(), document: None, frame: Rect::default(), tabs: 1 }
+    }
+    fn before(ids: &[u64]) -> HashSet<WindowId> { ids.iter().map(|i| WindowId(*i)).collect() }
+
+    #[test]
+    fn exe_names_become_the_names_matching_expects() {
+        for (exe, name) in [(r"C:\x\Code.exe", "Code"), (r"C:\x\WindowsTerminal.exe", "Terminal"),
+            (r"C:\Windows\explorer.exe", "Finder"), (r"C:\x\chrome.exe", "Google Chrome"),
+            (r"C:\x\Notepad.EXE", "Notepad")] {
+            assert_eq!(app_name(exe), name);
+        }
+    }
+
+    #[test]
+    fn vscode_runs_the_exe_never_the_batch_file() {
+        let item = Item::VsCode { folder: r"C:\a & calc".into() };
+        assert_eq!(command(&item, Some(r"C:\v\Code.exe"), &known()), Ok(run(r"C:\v\Code.exe", &["-n", r"C:\a & calc"])));
+        assert!(command(&item, None, &known()).is_err());
+    }
+
+    #[test]
+    fn terminal_escapes_the_wt_command_separator() {
+        let item = Item::Terminal { folder: "/u/a;calc".into() };
+        let Ok(Launch::Run(program, args)) = command(&item, None, &known()) else { panic!() };
+        assert_eq!(program, "wt");
+        assert!(args[0] == "-w" && args[1].starts_with("wg-acalc-"));
+        assert_eq!(args[2..], ["-d", r"/u/a\;calc"]);
+    }
+
+    #[test]
+    fn folders_documents_and_apps_open_without_a_command_line() {
+        let k = known();
+        let shell = |item: Item| command(&item, None, &k).unwrap();
+        assert_eq!(shell(Item::FileManager { folder: "/u/a,b".into() }), Launch::Shell("explore", "/u/a,b".into()));
+        assert_eq!(shell(Item::Document { app: "x".into(), path: "/u/a.pdf".into() }), Launch::Shell("open", "/u/a.pdf".into()));
+        assert_eq!(shell(Item::App { app: "Slack".into() }), Launch::Shell("open", r"C:\s\slack.exe".into()));
+        assert_eq!(shell(Item::App { app: "Google Chrome".into() }), Launch::Shell("open", "chrome.exe".into()));
+        assert_eq!(shell(Item::App { app: "mspaint".into() }), Launch::Shell("open", "mspaint.exe".into()));
+    }
+
+    #[test]
+    fn terminal_is_the_one_new_window() {
+        let item = Item::Terminal { folder: "/u/a".into() };
+        let w = [window(1, "Terminal", "old"), window(2, "Terminal", "pwsh"), window(3, "Code", "new")];
+        assert_eq!(pick(&item, &w, &before(&[1])), Some(WindowId(2)));
+        assert_eq!(pick(&item, &w, &before(&[1, 2])), None);
+        assert_eq!(pick(&item, &w, &before(&[])), None);
+    }
+
+    #[test]
+    fn explorer_that_only_activates_is_found_by_title() {
+        let item = Item::FileManager { folder: "/u/docs".into() };
+        let w = [window(1, "Finder", "docs - File Explorer"), window(2, "Finder", "docs2")];
+        assert_eq!(pick(&item, &w, &before(&[1, 2])), Some(WindowId(1)));
+    }
+
+    #[test]
+    fn document_is_only_taken_by_its_file_name() {
+        let item = Item::Document { app: "x".into(), path: "/u/notes.pdf".into() };
+        let w = [window(1, "Acrobat", "notes.pdf - Acrobat"), window(2, "Toast", "New message")];
+        assert_eq!(pick(&item, &w, &before(&[])), Some(WindowId(1)));
+        assert_eq!(pick(&item, &w[1..], &before(&[])), None);
+    }
+
+    #[test]
+    fn vscode_waits_for_the_folder_name_in_the_title() {
+        let item = Item::VsCode { folder: "/u/app".into() };
+        let w = [window(1, "Code", "Visual Studio Code")];
+        assert_eq!(pick(&item, &w, &before(&[])), None);
+        let w = [window(1, "Code", "app - Visual Studio Code")];
+        assert_eq!(pick(&item, &w, &before(&[])), Some(WindowId(1)));
+    }
+
+    #[test]
+    fn plain_app_takes_the_new_window_or_any_of_its_own() {
+        let item = Item::App { app: "Slack".into() };
+        let w = [window(1, "Slack", "a"), window(2, "Slack", "b")];
+        assert_eq!(pick(&item, &w, &before(&[1])), Some(WindowId(2)));
+        assert_eq!(pick(&item, &w, &before(&[1, 2])), Some(WindowId(1)));
+    }
+}

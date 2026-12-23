@@ -35,3 +35,7 @@ pub trait Browser {
 
 #[cfg(target_os = "macos")]
 pub mod mac;
+
+// Also built for tests so the pure parts are checked on Mac.
+#[cfg(any(windows, test))]
+pub mod windows;

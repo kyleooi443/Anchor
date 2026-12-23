@@ -168,7 +168,9 @@ pub fn register_host() -> Result<(), String> {
     #[cfg(windows)]
     {
         let key = format!(r"HKCU\Software\Google\Chrome\NativeMessagingHosts\{HOST}");
+        use std::os::windows::process::CommandExt;
         let status = std::process::Command::new("reg")
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flash
             .args(["add", &key, "/ve", "/t", "REG_SZ", "/d"]).arg(&file).arg("/f")
             .status().map_err(|e| e.to_string())?;
         if !status.success() { return Err("could not register with Chrome".into()); }
