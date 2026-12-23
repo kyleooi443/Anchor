@@ -44,8 +44,9 @@ fn command(item: &Item) -> Result<(String, Vec<String>), String> {
 const FINDER_WINDOWS: &str = r#"with timeout of 5 seconds
 tell application "Finder"
 set out to ""
-repeat with w in Finder windows
+repeat with i from 1 to (count of Finder windows)
 try
+set w to Finder window i
 set b to bounds of w
 set out to out & (name of w) & (character id 31) & (item 1 of b) & (character id 31) & (item 2 of b) & (character id 31) & (URL of (target of w)) & (character id 30)
 end try
@@ -58,7 +59,8 @@ end timeout"#;
 fn finder_windows() -> String {
     std::process::Command::new("/usr/bin/osascript").args(["-e", FINDER_WINDOWS]).output()
         .ok().filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        // osascript ends even an empty answer with a line break.
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
         .unwrap_or_default()
 }
 
