@@ -198,7 +198,8 @@ impl Mac {
     fn add_folders(&self, windows: &mut [Window]) {
         let key: FinderKey = windows.iter().map(|w| (w.title.clone(), w.frame.x, w.frame.y)).collect();
         let mut finder = self.finder.lock().unwrap();
-        if finder.0 != key {
+        // An empty answer is a refusal or a timeout, not a fact worth keeping.
+        if finder.0 != key || finder.1.is_empty() {
             *finder = (key, finder_windows());
         }
         for w in windows.iter_mut().filter(|w| w.document.is_none()) {
@@ -306,113 +307,127 @@ impl Platform for Mac {
     }
 }
 
-/// Chrome through its own AppleScript support, so nobody has to install an extension.
-/// shortcut: one Chrome profile set, and web apps count as windows; needs an extension to tell them apart.
+/// Chrome through its own scripting support, so nobody has to install an extension.
+/// shortcut: web apps count as windows; needs an extension to tell them apart.
 #[derive(Default)]
 pub struct Chrome;
 
 const CHROME: &str = "com.google.Chrome";
 
 // Constant scripts: addresses come from web pages, so they are only ever passed as arguments.
-const CHROME_LIST: &str = r#"on run
-if application id "com.google.Chrome" is not running then return ""
-set sep to character id 31
-set AppleScript's text item delimiters to sep
-with timeout of 5 seconds
-tell application id "com.google.Chrome"
-set out to ""
-repeat with w in windows
-set b to bounds of w
-set out to out & (id of w) & sep & (mode of w) & sep & (item 1 of b) & sep & (item 2 of b) & sep & (item 3 of b) & sep & (item 4 of b) & sep & ((URL of tabs of w) as text) & (character id 30)
-end repeat
-return out
-end tell
-end timeout
-end run"#;
+// The first argument is the process id, because several copies of Chrome can be running.
+const CHROME_LIST: &str = r#"function run([pid]) {
+  const app = Application(Number(pid));
+  return JSON.stringify(app.windows().map((w) => {
+    const b = w.bounds();
+    return { id: Number(w.id()), incognito: w.mode() !== "normal", tabs: w.tabs.url(),
+      frame: { x: b.x, y: b.y, w: b.width, h: b.height } };
+  }));
+}"#;
 
-const CHROME_OPEN: &str = r#"on run argv
-with timeout of 15 seconds
-tell application id "com.google.Chrome"
-set w to make new window
-set URL of active tab of w to item 5 of argv
-repeat with i from 6 to count of argv
-tell w to make new tab with properties {URL:item i of argv}
-end repeat
-set active tab index of w to 1
-if item 1 of argv is not "" then
-try
-set bounds of w to {(item 1 of argv) as integer, (item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
-end try
-end if
-return (id of w) as text
-end tell
-end timeout
-end run"#;
+const CHROME_OPEN: &str = r#"function run([pid, frame, first, ...rest]) {
+  const app = Application(Number(pid));
+  const w = app.Window().make();
+  w.activeTab.url = first;
+  for (const url of rest) w.tabs.push(app.Tab({ url }));
+  w.activeTabIndex = 1;
+  const f = JSON.parse(frame);
+  if (f) try { w.bounds = { x: f.x, y: f.y, width: f.w, height: f.h }; } catch (e) {}
+  return String(w.id());
+}"#;
 
-const CHROME_CLOSE: &str = r#"on run argv
-with timeout of 5 seconds
-tell application id "com.google.Chrome"
-repeat with w in windows
-if ((id of w) as text) is (item 1 of argv) then
-close w
-return
-end if
-end repeat
-end tell
-end timeout
-end run"#;
+const CHROME_CLOSE: &str = r#"function run([pid, id]) {
+  const w = Application(Number(pid)).windows().find((w) => String(w.id()) === id);
+  if (w) w.close();
+}"#;
 
-fn chrome_script(script: &str, args: &[String]) -> Result<String, String> {
-    let out = std::process::Command::new("/usr/bin/osascript").args(["-e", script, "--"]).args(args).output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        return Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string());
-    }
-    Err(chrome_error(&String::from_utf8_lossy(&out.stderr)))
+/// The user's own Chrome. Tools that drive Chrome start extra copies themselves,
+/// while macOS (process 1) starts the one opened from the Dock.
+fn own_chrome(running: &[(i32, i32)]) -> Option<i32> {
+    running.iter().find(|(_, parent)| *parent == 1).map(|(pid, _)| *pid)
+}
+
+fn chrome_pid() -> Option<i32> {
+    let running: Vec<(i32, i32)> = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(CHROME))
+        .iter().filter_map(|app| {
+            let pid = app.processIdentifier();
+            let out = std::process::Command::new("/bin/ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
+            Some((pid, String::from_utf8_lossy(&out.stdout).trim().parse().ok()?))
+        }).collect();
+    own_chrome(&running)
+}
+
+fn chrome_script(script: &str, args: &[String], limit: Duration) -> Result<String, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = std::process::Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", script, "--"]).args(args)
+        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    // Read while it runs: a full pipe would stop it.
+    let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let out = std::thread::spawn(move || { let mut s = Vec::new(); let _ = out.read_to_end(&mut s); s });
+    let err = std::thread::spawn(move || { let mut s = Vec::new(); let _ = err.read_to_end(&mut s); s });
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { break status; }
+        if start.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Chrome did not answer in time".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).trim_end_matches('\n').to_string();
+    if status.success() { Ok(text(out.join().unwrap_or_default())) }
+    else { Err(chrome_error(&text(err.join().unwrap_or_default()))) }
 }
 
 fn chrome_error(message: &str) -> String {
     if message.contains("-1743") {
         "allow Anchor to control Google Chrome in Privacy & Security > Automation".into()
-    } else if message.contains("-1712") {
-        "Chrome did not answer in time".into()
     } else {
         message.trim().to_string()
     }
 }
 
-fn chrome_windows(listing: &str) -> Vec<ChromeWindow> {
-    listing.split('\u{1e}').filter_map(|record| {
-        let mut field = record.split('\u{1f}');
-        let id = field.next()?.trim().parse().ok()?;
-        let incognito = field.next()? != "normal";
-        let mut side = || field.next()?.parse::<i32>().ok();
-        let (x, y, right, bottom) = (side()?, side()?, side()?, side()?);
+fn chrome_windows(listing: &str) -> Result<Vec<ChromeWindow>, String> {
+    let mut windows: Vec<ChromeWindow> = serde_json::from_str(listing).map_err(|e| format!("unexpected answer: {e}"))?;
+    for tab in windows.iter_mut().flat_map(|w| &mut w.tabs) {
         // A page can give itself a huge address.
-        let tabs = field.map(|url| url.chars().take(32 * 1024).collect()).collect();
-        Some(ChromeWindow { id, tabs, frame: Rect { x, y, w: right - x, h: bottom - y }, incognito })
-    }).collect()
+        if tab.len() > 32 * 1024 { *tab = tab.chars().take(32 * 1024).collect(); }
+    }
+    Ok(windows)
 }
+
+const ANSWER: Duration = Duration::from_secs(10);
 
 impl Browser for Chrome {
     fn windows(&self) -> Result<Vec<ChromeWindow>, String> {
-        let installed = NSWorkspace::sharedWorkspace()
-            .URLForApplicationWithBundleIdentifier(&NSString::from_str(CHROME)).is_some();
-        if !installed { return Ok(vec![]); }
-        Ok(chrome_windows(&chrome_script(CHROME_LIST, &[])?))
+        let Some(pid) = chrome_pid() else { return Ok(vec![]) };
+        chrome_windows(&chrome_script(CHROME_LIST, &[pid.to_string()], ANSWER)?)
     }
 
     fn open(&self, tabs: &[String], frame: Option<Rect>) -> Result<i64, String> {
-        let mut args = match frame {
-            Some(f) => [f.x, f.y, f.x + f.w, f.y + f.h].map(|n| n.to_string()).to_vec(),
-            None => vec![String::new(); 4],
+        if chrome_pid().is_none() {
+            // A new copy: a tool's Chrome may be running, and that one is not the user's.
+            let started = std::process::Command::new("open").args(["-n", "-b", CHROME]).status();
+            if !started.is_ok_and(|s| s.success()) { return Err("Google Chrome could not be started".into()); }
+        }
+        let start = Instant::now();
+        let pid = loop {
+            if let Some(pid) = chrome_pid() { break pid; }
+            if start.elapsed() > ANSWER { return Err("Google Chrome did not start".into()); }
+            std::thread::sleep(Duration::from_millis(300));
         };
+        let mut args = vec![pid.to_string(), serde_json::json!(frame).to_string()];
         args.extend(tabs.iter().cloned());
-        chrome_script(CHROME_OPEN, &args)?.parse().map_err(|_| "Chrome did not return a window".into())
+        chrome_script(CHROME_OPEN, &args, Duration::from_secs(20))?.parse()
+            .map_err(|_| "Chrome did not return a window".into())
     }
 
     fn close(&self, id: i64) -> Result<(), String> {
-        chrome_script(CHROME_CLOSE, &[id.to_string()])?;
+        let Some(pid) = chrome_pid() else { return Ok(()) };
+        chrome_script(CHROME_CLOSE, &[pid.to_string(), id.to_string()], ANSWER)?;
         let start = Instant::now();
         while self.windows()?.iter().any(|w| w.id == id) {
             if start.elapsed() > Duration::from_secs(10) {
@@ -475,26 +490,35 @@ mod tests {
     }
 
     #[test]
+    fn a_chrome_started_by_a_tool_is_not_the_users() {
+        assert_eq!(own_chrome(&[(80119, 67971), (79080, 1)]), Some(79080));
+        assert_eq!(own_chrome(&[(80119, 67971)]), None);
+    }
+
+    #[test]
     fn chrome_listing_becomes_windows() {
-        let row = |fields: &[&str]| fields.join("\u{1f}") + "\u{1e}";
-        let listing = row(&["7", "normal", "-100", "30", "700", "630", "https://a.test/", "https://b.test/?x=1,2"])
-            + &row(&["8", "incognito", "0", "0", "10", "10", "https://c.test/"]);
-        let windows = chrome_windows(&listing);
-        assert_eq!(windows.len(), 2);
-        assert_eq!((windows[0].id, windows[0].incognito, windows[1].incognito), (7, false, true));
-        assert_eq!(windows[0].tabs, ["https://a.test/", "https://b.test/?x=1,2"]);
+        let listing = r#"[{"id":7,"incognito":false,"tabs":["https://a.test/"],"frame":{"x":-100,"y":30,"w":800,"h":600}}]"#;
+        let windows = chrome_windows(listing).unwrap();
+        assert_eq!((windows[0].id, windows[0].incognito), (7, false));
+        assert_eq!(windows[0].tabs, ["https://a.test/"]);
         assert_eq!(windows[0].frame, Rect { x: -100, y: 30, w: 800, h: 600 });
-        assert!(chrome_windows("").is_empty());
+        assert!(chrome_windows("").is_err()); // never read as "no windows"
     }
 
     #[test]
     fn a_refused_chrome_says_where_to_allow_it() {
-        assert!(chrome_error("execution error: Not authorized to send Apple events to Google Chrome. (-1743)").contains("Automation"));
+        assert!(chrome_error("execution error: Error: Not authorized to send Apple events to Google Chrome. (-1743)").contains("Automation"));
     }
 
     #[test]
     fn script_arguments_are_data_even_when_they_look_like_options() {
-        let echo = "on run argv\nreturn (item 1 of argv) & \"|\" & (item 2 of argv)\nend run";
-        assert_eq!(chrome_script(echo, &["-100".into(), "\" & quit".into()]).unwrap(), "-100|\" & quit");
+        let echo = "function run([a, b]) { return a + '|' + b; }";
+        assert_eq!(chrome_script(echo, &["-100".into(), "' + quit".into()], ANSWER).unwrap(), "-100|' + quit");
+    }
+
+    #[test]
+    fn a_script_that_hangs_is_stopped() {
+        let hang = "function run() { delay(30); }";
+        assert!(chrome_script(hang, &[], Duration::from_millis(300)).unwrap_err().contains("in time"));
     }
 }
