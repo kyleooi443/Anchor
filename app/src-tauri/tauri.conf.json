@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "app",
+  "productName": "Workspace Groups",
   "version": "0.1.0",
-  "identifier": "org.anchorworkspaces.anchor",
+  "identifier": "org.workspacegroups.app",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "app",
+        "title": "Workspace Groups",
         "width": 800,
         "height": 600
       }

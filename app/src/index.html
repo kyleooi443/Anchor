@@ -2,38 +2,34 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="stylesheet" href="styles.css" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Tauri App</title>
+    <link rel="stylesheet" href="styles.css" />
+    <title>Workspace Groups</title>
     <script type="module" src="/main.js" defer></script>
   </head>
-
   <body>
-    <main class="container">
-      <h1>Welcome to Tauri</h1>
+    <ul id="setup" class="notice"></ul>
+    <p id="error" class="notice" role="alert"></p>
 
-      <div class="row">
-        <a href="https://tauri.app" target="_blank">
-          <img src="/assets/tauri.svg" class="logo tauri" alt="Tauri logo" />
-        </a>
-        <a
-          href="https://developer.mozilla.org/en-US/docs/Web/JavaScript"
-          target="_blank"
-        >
-          <img
-            src="/assets/javascript.svg"
-            class="logo vanilla"
-            alt="JavaScript logo"
-          />
-        </a>
-      </div>
-      <p>Click on the Tauri logo to learn more about the framework</p>
-
-      <form class="row" id="greet-form">
-        <input id="greet-input" placeholder="Enter a name..." />
-        <button type="submit">Greet</button>
-      </form>
-      <p id="greet-msg"></p>
+    <main id="list">
+      <h1>Groups</h1>
+      <ul id="groups"></ul>
+      <button id="new">Save current windows…</button>
     </main>
+
+    <form id="editor" hidden>
+      <h1 id="editor-title"></h1>
+      <label>Name <input id="name" required /></label>
+      <label><input type="checkbox" id="close-others" /> Close the other groups when this one opens</label>
+      <ul id="items"></ul>
+      <p>
+        <button type="button" id="add-file">Add document…</button>
+        <button type="button" id="update">Update from current windows</button>
+      </p>
+      <p>
+        <button type="submit" id="save">Save</button>
+        <button type="button" id="cancel">Cancel</button>
+      </p>
+    </form>
   </body>
 </html>
