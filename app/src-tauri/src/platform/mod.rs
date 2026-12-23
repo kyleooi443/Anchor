@@ -14,7 +14,7 @@ pub struct Window {
     pub tabs: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Deserialize)]
 pub struct ChromeWindow { pub id: i64, pub tabs: Vec<String>, pub frame: Rect, pub incognito: bool }
 
 pub trait Platform {
