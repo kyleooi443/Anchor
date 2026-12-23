@@ -1,6 +1,6 @@
 //! Windows. The pure parts compile everywhere so they can be tested on Mac.
 use super::{Window, WindowId};
-use crate::matching::{find_window, Match};
+use crate::matching::find_opened;
 use crate::model::Item;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -45,7 +45,12 @@ fn command(item: &Item, code: Option<&str>, known: &HashMap<String, String>) -> 
             "Terminal" => "wt.exe".into(),
             "Finder" => "explorer.exe".into(),
             "Code" => code.ok_or("VS Code was not found")?.into(),
-            other => known.get(other).cloned().unwrap_or_else(|| format!("{other}.exe")),
+            other => match known.get(other) {
+                Some(exe) => exe.clone(),
+                // A Store app's name is its window title, which a web page or file can choose.
+                None if other.contains(['\\', '/', ':']) => return Err(format!("{other} cannot be reopened")),
+                None => format!("{other}.exe"),
+            },
         }),
         Item::Chrome { .. } => return Err("Chrome opens through the extension".into()),
     })
@@ -53,35 +58,21 @@ fn command(item: &Item, code: Option<&str>, known: &HashMap<String, String>) -> 
 
 /// The window that opening `item` produced. `before` holds the ids that existed before it.
 /// Windows does not tell which file or folder a window shows, so this goes by newness and title.
-fn pick(item: &Item, windows: &[Window], before: &HashSet<WindowId>) -> Option<WindowId> {
+/// A folder or document that opened as a tab of an older window gives None: that window is the user's.
+fn pick(item: &Item, windows: &[Window], before: &HashSet<WindowId>, settled: bool) -> Option<WindowId> {
     fn one<'a>(mut found: impl Iterator<Item = &'a Window>) -> Option<WindowId> {
         let first = found.next()?;
         found.next().is_none().then_some(first.id)
     }
     let fresh = || windows.iter().filter(|w| !before.contains(&w.id));
-    let file_name = |p: &std::path::Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
     match item {
         Item::Chrome { .. } => None,
-        Item::VsCode { .. } => match find_window(item, windows) {
-            Match::One(id) => Some(id),
-            _ => match find_window(item, &fresh().cloned().collect::<Vec<_>>()) {
-                Match::One(id) => Some(id),
-                _ => None,
-            },
-        },
+        Item::VsCode { .. } => find_opened(item, windows, before, settled),
         Item::Terminal { .. } => one(fresh().filter(|w| w.app == "Terminal")),
-        Item::FileManager { folder } => {
-            let name = file_name(folder)?;
-            one(fresh().filter(|w| w.app == "Finder")).or_else(|| one(windows.iter().filter(|w| {
-                w.app == "Finder" && (w.title == name || w.title.starts_with(&format!("{name} - ")))
-            })))
-        }
-        // Never a window without the file's name: it could be anything, and would be closed later.
+        Item::FileManager { .. } => one(fresh().filter(|w| w.app == "Finder")),
         Item::Document { path, .. } => {
             let stem = path.file_stem()?.to_string_lossy().into_owned();
-            let full = file_name(path)?;
             one(fresh().filter(|w| w.title.contains(&stem)))
-                .or_else(|| one(windows.iter().filter(|w| w.title.contains(&full))))
         }
         Item::App { app } => one(fresh().filter(|w| &w.app == app))
             .or_else(|| windows.iter().find(|w| &w.app == app).map(|w| w.id)),
@@ -95,11 +86,10 @@ pub use win32::Win;
 mod win32 {
     use super::*;
     use crate::model::Rect;
-    use crate::platform::Platform;
+    use crate::platform::{Platform, SETTLE};
     use std::path::{Path, PathBuf};
-    use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
+    use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
@@ -108,7 +98,7 @@ mod win32 {
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     #[derive(Default)]
-    pub struct Win { before: Mutex<HashSet<WindowId>> }
+    pub struct Win;
 
     fn hwnd(id: WindowId) -> HWND { HWND(id.0 as usize as *mut _) }
 
@@ -172,6 +162,18 @@ mod win32 {
         }
     }
 
+    /// Explorer has one child window per tab. Other apps' tabs cannot be counted without UI Automation.
+    fn tab_count(app: &str, window: HWND) -> u32 {
+        if app != "Finder" { return 1; }
+        let (mut count, mut last) = (0, None);
+        while let Ok(tab) = unsafe { FindWindowExW(Some(window), last, w!("ShellTabWindowClass"), PCWSTR::null()) } {
+            if tab.is_invalid() { break; }
+            count += 1;
+            last = Some(tab);
+        }
+        count.max(1)
+    }
+
     fn frame(window: HWND) -> Rect {
         let mut r = RECT::default();
         unsafe {
@@ -215,9 +217,9 @@ mod win32 {
                     seen.insert(app.clone(), exe);
                     changed = true;
                 }
-                // Tabs cannot be counted without UI Automation.
+                let tabs = tab_count(&app, handle);
                 out.push(Window { id: WindowId(handle.0 as usize as u64), app, title,
-                    document: None, frame: frame(handle), tabs: 1 });
+                    document: None, frame: frame(handle), tabs });
             }
             if changed {
                 // Losing this only costs reopening an app by name.
@@ -229,7 +231,6 @@ mod win32 {
         fn open(&self, item: &Item) -> Result<(), String> {
             let seen = known();
             let launch = command(item, vscode_exe(&seen).as_deref(), &seen)?;
-            *self.before.lock().unwrap() = self.windows()?.iter().map(|w| w.id).collect();
             match launch {
                 Launch::Run(program, args) => std::process::Command::new(&program).args(&args)
                     // Set when started from a VS Code terminal; Code.exe would then act as plain Node.
@@ -246,14 +247,13 @@ mod win32 {
             }
         }
 
-        fn wait_for(&self, item: &Item, timeout: Duration) -> Result<WindowId, String> {
-            let before = self.before.lock().unwrap().clone();
+        fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, timeout: Duration) -> Result<WindowId, String> {
             let start = Instant::now();
             while start.elapsed() < timeout {
-                if let Some(id) = pick(item, &self.windows()?, &before) { return Ok(id); }
+                if let Some(id) = pick(item, &self.windows()?, before, start.elapsed() > SETTLE) { return Ok(id); }
                 std::thread::sleep(Duration::from_millis(300));
             }
-            Err("its window did not appear".into())
+            Err("no window of its own appeared; if it opened in a window you already had, that one stays yours".into())
         }
 
         fn place(&self, id: WindowId, to: Rect) -> Result<(), String> {
@@ -344,40 +344,43 @@ mod tests {
     fn terminal_is_the_one_new_window() {
         let item = Item::Terminal { folder: "/u/a".into() };
         let w = [window(1, "Terminal", "old"), window(2, "Terminal", "pwsh"), window(3, "Code", "new")];
-        assert_eq!(pick(&item, &w, &before(&[1])), Some(WindowId(2)));
-        assert_eq!(pick(&item, &w, &before(&[1, 2])), None);
-        assert_eq!(pick(&item, &w, &before(&[])), None);
+        assert_eq!(pick(&item, &w, &before(&[1]), false), Some(WindowId(2)));
+        assert_eq!(pick(&item, &w, &before(&[1, 2]), false), None);
+        assert_eq!(pick(&item, &w, &before(&[]), false), None);
     }
 
     #[test]
-    fn explorer_that_only_activates_is_found_by_title() {
-        let item = Item::FileManager { folder: "/u/docs".into() };
-        let w = [window(1, "Finder", "docs - File Explorer"), window(2, "Finder", "docs2")];
-        assert_eq!(pick(&item, &w, &before(&[1, 2])), Some(WindowId(1)));
+    fn folders_and_documents_never_take_a_window_that_was_already_there() {
+        let folder = Item::FileManager { folder: "/u/docs".into() };
+        let document = Item::Document { app: "x".into(), path: "/u/notes.pdf".into() };
+        let w = [window(1, "Finder", "docs - File Explorer"), window(2, "msedge", "notes.pdf - Edge"), window(3, "Toast", "New")];
+        assert_eq!(pick(&folder, &w, &before(&[2, 3]), true), Some(WindowId(1)));
+        assert_eq!(pick(&folder, &w, &before(&[1, 2, 3]), true), None);
+        assert_eq!(pick(&document, &w, &before(&[1]), true), Some(WindowId(2)));
+        assert_eq!(pick(&document, &w, &before(&[1, 2]), true), None);
     }
 
     #[test]
-    fn document_is_only_taken_by_its_file_name() {
-        let item = Item::Document { app: "x".into(), path: "/u/notes.pdf".into() };
-        let w = [window(1, "Acrobat", "notes.pdf - Acrobat"), window(2, "Toast", "New message")];
-        assert_eq!(pick(&item, &w, &before(&[])), Some(WindowId(1)));
-        assert_eq!(pick(&item, &w[1..], &before(&[])), None);
+    fn a_title_is_never_used_as_an_address() {
+        for name in [r"\\host\share\x", "https://x.test/a", r"C:\x"] {
+            assert!(command(&Item::App { app: name.into() }, None, &known()).is_err());
+        }
     }
 
     #[test]
     fn vscode_waits_for_the_folder_name_in_the_title() {
         let item = Item::VsCode { folder: "/u/app".into() };
         let w = [window(1, "Code", "Visual Studio Code")];
-        assert_eq!(pick(&item, &w, &before(&[])), None);
+        assert_eq!(pick(&item, &w, &before(&[]), false), None);
         let w = [window(1, "Code", "app - Visual Studio Code")];
-        assert_eq!(pick(&item, &w, &before(&[])), Some(WindowId(1)));
+        assert_eq!(pick(&item, &w, &before(&[]), false), Some(WindowId(1)));
     }
 
     #[test]
     fn plain_app_takes_the_new_window_or_any_of_its_own() {
         let item = Item::App { app: "Slack".into() };
         let w = [window(1, "Slack", "a"), window(2, "Slack", "b")];
-        assert_eq!(pick(&item, &w, &before(&[1])), Some(WindowId(2)));
-        assert_eq!(pick(&item, &w, &before(&[1, 2])), Some(WindowId(1)));
+        assert_eq!(pick(&item, &w, &before(&[1]), false), Some(WindowId(2)));
+        assert_eq!(pick(&item, &w, &before(&[1, 2]), false), Some(WindowId(1)));
     }
 }

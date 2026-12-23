@@ -30,7 +30,7 @@ pub fn start(handle: &AppHandle) -> tauri::Result<()> {
     std::thread::spawn(move || loop {
         let app = handle.state::<App>();
         // Skip while a group is opening or closing; that refreshes the menu itself.
-        let lines = app.core.try_lock().ok().map(|core| lines(&core.view(&app.platform, &app.chrome)));
+        let lines = app.core.try_lock().ok().map(|mut core| lines(&core.view(&app.platform, &app.chrome)));
         if let Some(lines) = lines {
             apply(&handle, lines);
         }
@@ -101,7 +101,7 @@ fn clicked(handle: &AppHandle, id: &str) {
                 let mut needs_attention = false;
                 let result = change(&handle, |core, app| {
                     // Retry repeats whatever failed.
-                    let failed = |core: &crate::commands::Core| core.view(&app.platform, &app.chrome).into_iter()
+                    let failed = |core: &mut crate::commands::Core| core.view(&app.platform, &app.chrome).into_iter()
                         .find(|g| g.group.id == group).and_then(|g| g.problem);
                     let close = action == "close"
                         || action == "retry" && failed(core).is_some_and(|p| p.action == "close");

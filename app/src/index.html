@@ -15,12 +15,14 @@
       <h1>Groups</h1>
       <ul id="groups"></ul>
       <button id="new">Save current windows…</button>
+      <p><small>Only windows on the current desktop are seen. Bring windows out of full screen, and keep a group on one desktop.</small></p>
     </main>
 
     <form id="editor" hidden>
       <h1 id="editor-title"></h1>
       <label>Name <input id="name" required /></label>
       <label><input type="checkbox" id="close-others" /> Close the other groups when this one opens</label>
+      <p><small>Untick anything that is not part of this group. Closing the group closes the ticked windows.</small></p>
       <ul id="items"></ul>
       <p>
         <button type="button" id="add-file">Add document…</button>

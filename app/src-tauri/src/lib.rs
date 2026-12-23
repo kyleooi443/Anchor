@@ -7,11 +7,12 @@ pub mod switcher;
 mod tray;
 
 use chrome::ChromeBridge;
-use commands::{build_snapshot, Core, GroupView};
-use model::{Group, Rect, Saved};
+use commands::{Core, GroupView, Row};
+use model::{Group, Rect};
 use platform::{Browser, ChromeWindow, Platform};
 use serde::Serialize;
 use std::sync::Mutex;
+use switcher::Handle;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(target_os = "macos")]
@@ -52,13 +53,16 @@ fn setup_steps(app: &App) -> Vec<String> {
     let mut steps = Vec::new();
     #[cfg(target_os = "macos")]
     if !platform::mac::has_permission() {
-        steps.push("Allow this app to control windows: System Settings > Privacy & Security > \
-            Accessibility (on macOS 27.3: Device Control and Data Access), then reopen the app.".into());
+        steps.push(format!("Allow {} to control windows in System Settings > Privacy & Security > \
+            Device Control and Data Access, then reopen this app. The page is called System & App Protection \
+            Override from macOS 27.3, and Accessibility before macOS 27.",
+            if cfg!(debug_assertions) { "Terminal (or whichever app started this one)" } else { "Workspace Groups" }));
     }
     if let Err(e) = app.chrome.windows() {
         steps.push(format!("Chrome is not connected ({e}). Open Chrome, go to chrome://extensions, \
-            turn on Developer mode, choose Load unpacked and pick the extension folder. \
-            It can take 30 seconds to connect."));
+            turn on Developer mode, choose Load unpacked and pick {}. It can take 30 seconds to connect.",
+            // The path is only true on the computer that built the app.
+            if cfg!(debug_assertions) { concat!(env!("CARGO_MANIFEST_DIR"), "/../../extension") } else { "the extension folder" }));
     }
     if let Some(e) = &app.register_error {
         steps.push(format!("Could not register with Chrome: {e}"));
@@ -85,7 +89,7 @@ fn change(handle: &AppHandle, work: impl FnOnce(&mut Core, &App) -> Result<(), S
 async fn list_groups(handle: AppHandle) -> Result<Listing, String> {
     blocking(handle, |_, app| {
         let setup = setup_steps(app);
-        let core = app.core.lock().unwrap();
+        let mut core = app.core.lock().unwrap();
         Listing {
             groups: core.view(&app.platform, &app.chrome),
             error: core.store.as_ref().err().cloned(),
@@ -95,22 +99,31 @@ async fn list_groups(handle: AppHandle) -> Result<Listing, String> {
     }).await
 }
 
+#[derive(Serialize)]
+struct Snapshot {
+    rows: Vec<Row>,
+    /// Why Chrome's tabs are missing from the rows.
+    chrome_error: Option<String>,
+}
+
 #[tauri::command]
-async fn snapshot(handle: AppHandle) -> Result<Vec<Saved>, String> {
+async fn snapshot(handle: AppHandle) -> Result<Snapshot, String> {
     blocking(handle, |handle, app| {
         let windows = app.platform.windows()?;
         let mut own = vec![handle.package_info().name.clone()];
         own.extend(std::env::current_exe().ok()
             .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())));
-        // Without the extension there are no tabs; the screen shows the setup step.
-        let tabs = app.chrome.windows().unwrap_or_default();
-        Ok(build_snapshot(&windows, &tabs, &own))
+        let (tabs, chrome_error) = match app.chrome.windows() {
+            Ok(tabs) => (tabs, None),
+            Err(e) => (vec![], Some(e)),
+        };
+        Ok(Snapshot { rows: app.core.lock().unwrap().snapshot(&windows, &tabs, &own), chrome_error })
     }).await?
 }
 
 #[tauri::command]
-async fn save_group(handle: AppHandle, group: Group) -> Result<(), String> {
-    blocking(handle, |handle, _| change(handle, |core, _| core.save_group(group))).await?
+async fn save_group(handle: AppHandle, group: Group, windows: Vec<Option<Handle>>) -> Result<(), String> {
+    blocking(handle, |handle, _| change(handle, |core, _| core.save(group, windows))).await?
 }
 
 #[tauri::command]
@@ -167,6 +180,8 @@ fn show(handle: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // Two copies would fight over Chrome and the groups file.
+        .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, open_group, close_group, pick_path])
         .setup(|app| {

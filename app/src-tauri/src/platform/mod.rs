@@ -1,7 +1,11 @@
 use crate::model::{Item, Rect};
+use std::collections::HashSet;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// After this long without a new window, opening an item has only brought an old one forward.
+pub const SETTLE: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct WindowId(pub u64);
 
 #[derive(Clone, Debug)]
@@ -20,11 +24,14 @@ pub struct ChromeWindow { pub id: i64, pub tabs: Vec<String>, pub frame: Rect, p
 pub trait Platform {
     fn windows(&self) -> Result<Vec<Window>, String>;
     fn open(&self, item: &Item) -> Result<(), String>;
-    fn wait_for(&self, item: &Item, timeout: Duration) -> Result<WindowId, String>;
+    /// Waits for the window that `open` produced. `before` holds the windows that were there already.
+    fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, timeout: Duration) -> Result<WindowId, String>;
     fn place(&self, id: WindowId, frame: Rect) -> Result<(), String>;
     /// Polite close. Err if the window is still open after 10 s.
     fn close(&self, id: WindowId) -> Result<(), String>;
     fn quit_if_no_windows(&self, app: &str);
+    /// Apps that did not answer during the last `windows` call, so their windows are unknown.
+    fn unresponsive(&self) -> Vec<String> { Vec::new() }
 }
 
 pub trait Browser {

@@ -3,7 +3,7 @@ const { listen } = window.__TAURI__.event;
 
 const $ = (id) => document.getElementById(id);
 let listing = { groups: [], setup: [], error: null, document_app: "" };
-let editing = null; // { id, rows: [{ saved, ticked }] }
+let editing = null; // { id, rows: [{ saved, ticked, window, title, used_by }] }
 
 // Tab addresses and titles come from web pages: textContent only.
 function el(tag, text, props = {}) {
@@ -82,6 +82,9 @@ function itemRow(row) {
   const name = { VsCode: "VS Code", FileManager: "Folder" }[item.kind] ?? item.kind;
   label.append(box, " ", el("b", item.kind === "App" ? item.app : name), " ");
   if (key) label.append(el("span", item[key] || "no folder chosen"));
+  if (row.title) label.append(" ", el("small", row.title));
+  const others = listing.groups.filter(({ group }) => group.id !== editing.id && row.used_by?.includes(group.id));
+  if (others.length) label.append(" ", el("em", `used by ${others.map(({ group }) => group.name).join(", ")}`));
   li.append(label);
   if (key) {
     li.append(button("Change", async () => {
@@ -109,10 +112,19 @@ function drawItems() {
   $("items").replaceChildren(...editing.rows.map(itemRow));
 }
 
-const ticked = (saved) => ({ saved, ticked: true });
+const plain = (saved) => ({ saved, ticked: true });
 
-function showEditor(group, items) {
-  editing = { id: group.id, rows: items.map(ticked) };
+// A new group starts with the windows no other group uses; an update with the group's own.
+async function snapshotRows(id) {
+  const { rows, chrome_error } = await run("snapshot");
+  const own = rows.some((row) => row.used_by.includes(id));
+  for (const row of rows) row.ticked = own ? row.used_by.includes(id) : !row.used_by.length;
+  if (chrome_error) $("error").textContent = `Chrome's tabs could not be read: ${chrome_error}.`;
+  return { rows, chrome_error };
+}
+
+function showEditor(group, rows) {
+  editing = { id: group.id, rows };
   $("editor-title").textContent = group.id ? "Edit group" : "New group";
   $("name").value = group.name;
   $("close-others").checked = group.close_others;
@@ -129,39 +141,47 @@ function showList() {
 }
 
 function edit(group) {
-  showEditor(group, structuredClone(group.items));
+  showEditor(group, structuredClone(group.items).map(plain));
 }
 
 async function saveScreen() {
-  if (listing.error) return;
-  showEditor({ id: "", name: "", close_others: false }, await run("snapshot"));
+  if (listing.error || editing) return; // never throw away an edit in progress
+  const { rows } = await snapshotRows("");
+  showEditor({ id: "", name: "", close_others: false }, rows);
 }
 
 $("new").onclick = saveScreen;
 $("cancel").onclick = showList;
 $("update").onclick = async () => {
-  editing.rows = (await run("snapshot")).map(ticked);
+  const { rows, chrome_error } = await snapshotRows(editing.id);
+  // Without Chrome its saved tabs would silently disappear from the group.
+  const kept = chrome_error ? editing.rows.filter((row) => row.saved.item.kind === "Chrome") : [];
+  if (kept.length) $("error").textContent += " The saved tabs were kept.";
+  editing.rows = [...kept, ...rows];
   drawItems();
 };
 $("add-file").onclick = async () => {
   const path = await run("pick_path", { file: true });
   if (!path) return;
-  editing.rows.push(ticked({ item: { kind: "Document", app: listing.document_app, path }, frame: null }));
+  editing.rows.push(plain({ item: { kind: "Document", app: listing.document_app, path }, frame: null }));
   drawItems();
 };
 $("editor").onsubmit = async (event) => {
   event.preventDefault();
+  const rows = editing.rows.filter((row) => row.ticked);
   const group = {
     id: editing.id,
     name: $("name").value.trim(),
     close_others: $("close-others").checked,
-    items: editing.rows.filter((row) => row.ticked).map((row) => row.saved),
+    items: rows.map((row) => row.saved),
   };
-  await run("save_group", { group });
+  await run("save_group", { group, windows: rows.map((row) => row.window ?? null) });
   showList();
 };
 
 listen("changed", refresh);
 listen("save-screen", saveScreen);
 window.addEventListener("focus", refresh);
+// Chrome connects, and windows close, without telling this screen.
+setInterval(() => { if (!editing && !document.hidden) refresh(); }, 5000);
 refresh();

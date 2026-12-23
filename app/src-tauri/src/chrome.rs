@@ -5,11 +5,12 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-const MAX_FRAME: usize = 1024 * 1024;
+// The extension shortens long addresses, so only a broken message is larger.
+const MAX_FRAME: usize = 16 * 1024 * 1024;
 const HOST: &str = "org.workspacegroups.host";
 // From the "key" in extension/manifest.json.
 const EXTENSION_ID: &str = "inlcagknbadkldiacichjdnhjeanddnk";
@@ -40,6 +41,9 @@ pub fn data_dir() -> PathBuf {
     #[cfg(not(windows))]
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
         .join("Library/Application Support/org.workspacegroups");
+    // Tests must not touch the user's real files.
+    #[cfg(test)]
+    let dir = { let _ = dir; std::env::temp_dir().join(format!("wg-data-{}", std::process::id())) };
     let _ = std::fs::create_dir_all(&dir);
     #[cfg(unix)]
     {
@@ -68,21 +72,54 @@ fn connect(endpoint: &str) -> io::Result<Stream> {
     Stream::connect(name(endpoint)?)
 }
 
+/// Known only to this user's programs. The app shows it first, so the relay never hands
+/// Chrome to another program that took the app's address.
+fn secret() -> Result<String, String> {
+    static SECRET: OnceLock<Result<String, String>> = OnceLock::new();
+    SECRET.get_or_init(|| {
+        let file = data_dir().join("secret");
+        if let Some(secret) = std::fs::read_to_string(&file).ok().filter(|s| s.len() == 64) {
+            return Ok(secret);
+        }
+        let mut bytes = [0u8; 32];
+        getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+        let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::write(&file, &secret).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(secret)
+    }).clone()
+}
+
+fn trusted(stream: &Stream, secret: &str) -> bool {
+    read_frame(&mut &*stream).is_ok_and(|hello| hello["secret"] == secret)
+}
+
+#[cfg(windows)]
+fn listener(endpoint: &str) -> io::Result<interprocess::local_socket::Listener> {
+    use interprocess::os::windows::{local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor};
+    // Full access for the user who created the pipe, none for anyone else.
+    let only_owner = SecurityDescriptor::deserialize(widestring::u16cstr!("D:P(A;;GA;;;OW)"))?;
+    ListenerOptions::new().name(name(endpoint)?).security_descriptor(only_owner).create_sync()
+}
+
+#[cfg(not(windows))]
+fn listener(endpoint: &str) -> io::Result<interprocess::local_socket::Listener> {
+    let _ = std::fs::remove_file(endpoint); // left over from a previous run
+    ListenerOptions::new().name(name(endpoint)?).create_sync()
+}
+
 struct Connection { stream: Arc<Stream>, replies: Receiver<Value> }
 
 pub struct ChromeBridge { connection: Arc<Mutex<Option<Connection>>>, next: AtomicU64 }
 
 impl ChromeBridge {
     pub fn listen(endpoint: &str) -> Result<ChromeBridge, String> {
-        #[cfg(unix)]
-        let _ = std::fs::remove_file(endpoint); // left over from a previous run
-        let listener = name(endpoint)
-            .and_then(|n| ListenerOptions::new().name(n).create_sync())
-            .map_err(|e| e.to_string())?;
+        let secret = secret()?;
+        let listener = listener(endpoint).map_err(|e| e.to_string())?;
         let connection = Arc::new(Mutex::new(None));
         let slot = connection.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
+                if write_frame(&mut &stream, &json!({ "secret": secret })).is_err() { continue; }
                 let stream = Arc::new(stream);
                 let recv = stream.clone();
                 let (tx, replies) = channel();
@@ -98,40 +135,49 @@ impl ChromeBridge {
         Ok(ChromeBridge { connection, next: AtomicU64::new(0) })
     }
 
-    fn request(&self, mut message: Value) -> Result<Value, String> {
+    fn request(&self, mut message: Value, seconds: u64) -> Result<Value, String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         message["id"] = id.into();
         let mut slot = self.connection.lock().unwrap();
         let connection = slot.as_mut().ok_or("extension not connected")?;
-        let reply = write_frame(&mut &*connection.stream, &message).map_err(|e| e.to_string()).and_then(|_| loop {
-            let reply = connection.replies.recv_timeout(Duration::from_secs(5))
-                .map_err(|_| "extension not connected".to_string())?;
-            if reply["id"] == id { break Ok(reply); }
-        });
-        match reply {
-            Ok(reply) if reply["ok"] == true => Ok(reply["data"].clone()),
-            Ok(reply) => Err(reply["data"].as_str().unwrap_or("Chrome refused").to_string()),
-            Err(e) => { *slot = None; Err(e) }
+        if write_frame(&mut &*connection.stream, &message).is_err() {
+            *slot = None;
+            return Err("extension not connected".into());
+        }
+        let deadline = Instant::now() + Duration::from_secs(seconds);
+        loop {
+            match connection.replies.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(reply) if reply["id"] != id => continue, // a late answer to an earlier request
+                Ok(reply) if reply["ok"] == true => return Ok(reply["data"].clone()),
+                Ok(reply) => return Err(reply["data"].as_str().unwrap_or("Chrome refused").to_string()),
+                // Busy, not gone: the connection stays.
+                Err(RecvTimeoutError::Timeout) => return Err("Chrome did not answer in time".into()),
+                Err(RecvTimeoutError::Disconnected) => {
+                    *slot = None;
+                    return Err("extension not connected".into());
+                }
+            }
         }
     }
 }
 
 impl Browser for ChromeBridge {
     fn windows(&self) -> Result<Vec<ChromeWindow>, String> {
-        serde_json::from_value(self.request(json!({ "cmd": "list" }))?).map_err(|e| e.to_string())
+        serde_json::from_value(self.request(json!({ "cmd": "list" }), 5)?).map_err(|e| e.to_string())
     }
     fn open(&self, tabs: &[String], frame: Option<Rect>) -> Result<i64, String> {
-        self.request(json!({ "cmd": "open", "tabs": tabs, "frame": frame }))?
+        self.request(json!({ "cmd": "open", "tabs": tabs, "frame": frame }), 15)?
             .as_i64().ok_or_else(|| "Chrome did not return a window".into())
     }
     fn close(&self, id: i64) -> Result<(), String> {
-        self.request(json!({ "cmd": "close", "windowId": id })).map(|_| ())
+        self.request(json!({ "cmd": "close", "windowId": id }), 15).map(|_| ())
     }
 }
 
 /// Chrome starts this process; it passes messages between Chrome and the running app.
 pub fn run_relay() {
     let Ok(stream) = connect(&default_endpoint()) else { return };
+    if !secret().is_ok_and(|secret| trusted(&stream, &secret)) { return; }
     let stream = Arc::new(stream);
     let send = stream.clone();
     std::thread::spawn(move || {
@@ -212,6 +258,7 @@ mod tests {
         let at = endpoint("peer");
         let bridge = ChromeBridge::listen(&at).unwrap();
         let peer = connect(&at).unwrap();
+        assert!(trusted(&peer, &secret().unwrap()));
         std::thread::spawn(move || {
             let request = read_frame(&mut &peer).unwrap();
             assert_eq!(request["cmd"], "list");
@@ -220,5 +267,30 @@ mod tests {
         });
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert_eq!(bridge.windows().unwrap()[0].id, 5);
+    }
+
+    #[test]
+    fn a_program_without_the_secret_is_not_trusted() {
+        let at = endpoint("fake");
+        let _bridge = ChromeBridge::listen(&at).unwrap();
+        assert!(!trusted(&connect(&at).unwrap(), "something else"));
+    }
+
+    #[test]
+    fn a_slow_answer_keeps_the_connection() {
+        let at = endpoint("slow");
+        let bridge = ChromeBridge::listen(&at).unwrap();
+        let peer = connect(&at).unwrap();
+        assert!(trusted(&peer, &secret().unwrap()));
+        std::thread::spawn(move || {
+            let first = read_frame(&mut &peer).unwrap();
+            let second = read_frame(&mut &peer).unwrap();
+            for request in [first, second] {
+                write_frame(&mut &peer, &json!({ "id": request["id"], "ok": true, "data": request["cmd"] })).unwrap();
+            }
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(bridge.request(json!({ "cmd": "one" }), 0).unwrap_err().contains("in time"));
+        assert_eq!(bridge.request(json!({ "cmd": "two" }), 5).unwrap(), "two");
     }
 }

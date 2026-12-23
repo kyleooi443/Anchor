@@ -1,21 +1,12 @@
 //! Command logic without Tauri, so it can be tested with fakes.
-use crate::matching::{file_path, find_chrome, Match};
+use crate::matching::{file_path, guess_folder};
 use crate::model::{Group, Item, Saved, Store};
 use crate::platform::{Browser, ChromeWindow, Platform, Window};
-use crate::switcher::{close_group, open_group, status, CloseDecision, CloseOutcome, Failure, Session, Status};
+use crate::switcher::{chrome_window, close_group, open_group, status, CloseDecision, CloseOutcome, Failure, Handle, Session, Status};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// The folder VS Code has open: the nearest parent of the document that the title names.
-pub fn guess_folder(document: Option<&str>, title: &str) -> Option<PathBuf> {
-    let file = PathBuf::from(file_path(document?)?);
-    let named: Vec<&str> = title.split(" — ").flat_map(|p| p.split(" - ")).collect();
-    file.ancestors().skip(1)
-        .find(|dir| dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| named.contains(&n)))
-        .map(Path::to_path_buf)
-}
 
 // An empty folder means the user has to choose it before saving.
 fn item_for(window: &Window) -> Item {
@@ -35,20 +26,31 @@ fn item_for(window: &Window) -> Item {
     }
 }
 
-/// What is on screen now, as items with their frames. `own` is this app's names.
-pub fn build_snapshot(apps: &[Window], chrome: &[ChromeWindow], own: &[String]) -> Vec<Saved> {
+/// One window on the save screen.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Row {
+    pub saved: Saved,
+    pub window: Handle,
+    pub title: String,
+    /// Ids of the open groups that use this window.
+    pub used_by: Vec<String>,
+}
+
+/// What is on screen now. `own` is this app's names.
+pub fn build_snapshot(apps: &[Window], chrome: &[ChromeWindow], own: &[String]) -> Vec<Row> {
+    let row = |item, frame, window, title: &str| Row { saved: Saved { item, frame: Some(frame) }, window, title: title.into(), used_by: vec![] };
     let tabs = chrome.iter().filter(|w| !w.incognito)
-        .map(|w| Saved { item: Item::Chrome { tabs: w.tabs.clone() }, frame: Some(w.frame) });
+        .map(|w| row(Item::Chrome { tabs: w.tabs.clone() }, w.frame, Handle::Chrome(w.id), ""));
     // Chrome's windows come from the extension, not from the window list.
     let others = apps.iter()
         .filter(|w| !own.contains(&w.app) && !["google chrome", "chrome"].contains(&w.app.to_lowercase().as_str()))
-        .map(|w| Saved { item: item_for(w), frame: Some(w.frame) });
-    let mut out: Vec<Saved> = Vec::new();
-    for saved in tabs.chain(others) {
+        .map(|w| row(item_for(w), w.frame, Handle::App(w.id), &w.title));
+    let mut out: Vec<Row> = Vec::new();
+    for new in tabs.chain(others) {
         // Two unknown folders are two different windows.
-        let unknown = folder_of(&saved.item).is_some_and(|f| f.as_os_str().is_empty());
-        if unknown || !out.iter().any(|s| s.item == saved.item) {
-            out.push(saved);
+        let unknown = folder_of(&new.saved.item).is_some_and(|f| f.as_os_str().is_empty());
+        if unknown || !out.iter().any(|r| r.saved.item == new.saved.item) {
+            out.push(new);
         }
     }
     out
@@ -81,12 +83,52 @@ pub struct Core {
     pub store: Result<Store, String>,
     file: PathBuf,
     session: Session,
+    open: Vec<String>,
     problems: HashMap<String, Report>,
 }
 
+fn open_file(groups: &Path) -> PathBuf { groups.with_extension("open.json") }
+
 impl Core {
     pub fn new(file: PathBuf) -> Core {
-        Core { store: Store::load(&file), file, session: Session::default(), problems: HashMap::new() }
+        let store = Store::load(&file);
+        // Which groups were open when the app last ran. Without it they only look closed.
+        let open: Vec<String> = std::fs::read_to_string(open_file(&file)).ok()
+            .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let session = store.as_ref().map(|s| Session::restore(&open, &s.groups)).unwrap_or_default();
+        Core { store, file, session, open, problems: HashMap::new() }
+    }
+
+    fn remember_open(&mut self) {
+        let open = self.session.open_ids();
+        if open != self.open {
+            // Losing this only means the groups look closed after a restart.
+            let _ = serde_json::to_string(&open).map(|t| std::fs::write(open_file(&self.file), t));
+            self.open = open;
+        }
+    }
+
+    pub fn snapshot(&self, apps: &[Window], chrome: &[ChromeWindow], own: &[String]) -> Vec<Row> {
+        let mut rows = build_snapshot(apps, chrome, own);
+        for row in &mut rows {
+            row.used_by = self.session.owners(row.window).into_iter().map(String::from).collect();
+        }
+        rows
+    }
+
+    /// Saves from the save screen. `windows` are the windows behind the items, where known:
+    /// the user picked exactly those, so they become the group's.
+    pub fn save(&mut self, group: Group, windows: Vec<Option<Handle>>) -> Result<(), String> {
+        let id = self.save_group(group)?;
+        let group = self.group(&id)?;
+        self.session.keep_only(&group);
+        for (saved, window) in group.items.iter().zip(windows) {
+            if let Some(window) = window {
+                self.session.own(&id, &saved.item, window);
+            }
+        }
+        self.remember_open();
+        Ok(())
     }
 
     fn group(&self, id: &str) -> Result<Group, String> {
@@ -94,7 +136,7 @@ impl Core {
     }
 
     /// Adds a group (empty id) or replaces one; the old version is kept.
-    pub fn save_group(&mut self, mut group: Group) -> Result<(), String> {
+    fn save_group(&mut self, mut group: Group) -> Result<String, String> {
         let store = self.store.as_ref().map_err(|e| format!("saving is disabled: {e}"))?;
         if group.name.trim().is_empty() {
             return Err("give the group a name".into());
@@ -114,10 +156,11 @@ impl Core {
         }
         // Change a copy, so a failed write leaves memory and disk the same.
         let mut next = Store { groups: store.groups.clone(), previous: store.previous.clone() };
+        let id = group.id.clone();
         next.upsert(group);
         next.save(&self.file)?;
         self.store = Ok(next);
-        Ok(())
+        Ok(id)
     }
 
     fn report(&mut self, id: &str, action: &str, group: &Group, failures: Vec<Failure>, extra_tabs: Vec<String>) {
@@ -138,6 +181,7 @@ impl Core {
         let all = self.store.as_ref()?.groups.clone();
         let failures = open_group(&group, &all, &mut self.session, p, b);
         self.report(id, "open", &group, failures, vec![]);
+        self.remember_open();
         Ok(())
     }
 
@@ -146,19 +190,25 @@ impl Core {
         let mut group = self.group(id)?;
         let decision = match how {
             "keep" => CloseDecision::KeepExtra,
-            "close" => CloseDecision::CloseAnyway,
+            // Only the tabs the user was shown.
+            "close" => CloseDecision::CloseAnyway(
+                self.problems.get(id).map(|p| p.extra_tabs.clone()).unwrap_or_default()),
             "ask" => CloseDecision::Ask,
             "update" => {
                 let windows = b.windows()?;
+                let mut used = Vec::new();
                 for saved in &mut group.items {
-                    let Item::Chrome { tabs } = &mut saved.item else { continue };
-                    if let Match::One(found) = find_chrome(tabs, &windows) {
-                        if let Some(w) = windows.iter().find(|w| w.id == found) {
-                            *tabs = w.tabs.clone();
-                        }
+                    let Some(found) = chrome_window(&saved.item, id, &self.session, &windows) else { continue };
+                    if let Some(w) = windows.iter().find(|w| w.id == found) {
+                        saved.item = Item::Chrome { tabs: w.tabs.clone() };
+                        used.push((saved.item.clone(), Handle::Chrome(found)));
                     }
                 }
                 self.save_group(group.clone())?;
+                for (item, window) in used {
+                    self.session.own(id, &item, window);
+                }
+                self.session.keep_only(&group);
                 // Ask again: a window whose tabs were not saved is then still not closed.
                 CloseDecision::Ask
             }
@@ -170,19 +220,21 @@ impl Core {
             CloseOutcome::Failed(failures) => (failures, vec![]),
         };
         self.report(id, "close", &group, failures, extra);
+        self.remember_open();
         Ok(())
     }
 
-    pub fn view(&self, p: &dyn Platform, b: &dyn Browser) -> Vec<GroupView> {
-        let Ok(store) = &self.store else { return vec![] };
-        store.groups.iter().map(|g| GroupView {
-            group: g.clone(),
-            status: match status(g, &self.session, p, b) {
+    pub fn view(&mut self, p: &dyn Platform, b: &dyn Browser) -> Vec<GroupView> {
+        let groups = self.store.as_ref().map(|s| s.groups.clone()).unwrap_or_default();
+        groups.into_iter().map(|g| GroupView {
+            status: match status(&g, &mut self.session, p, b) {
                 Status::Open => "open",
                 Status::Partly => "partly open",
                 Status::Closed => "closed",
+                Status::Unknown => "unknown",
             },
             problem: self.problems.get(&g.id).cloned(),
+            group: g,
         }).collect()
     }
 }
@@ -214,7 +266,7 @@ mod tests {
     impl Platform for Fake {
         fn windows(&self) -> Result<Vec<Window>, String> { Ok(vec![]) }
         fn open(&self, _: &Item) -> Result<(), String> { Err("nope".into()) }
-        fn wait_for(&self, _: &Item, _: Duration) -> Result<WindowId, String> { Err("nope".into()) }
+        fn wait_for(&self, _: &Item, _: &std::collections::HashSet<WindowId>, _: Duration) -> Result<WindowId, String> { Err("nope".into()) }
         fn place(&self, _: WindowId, _: Rect) -> Result<(), String> { Ok(()) }
         fn close(&self, _: WindowId) -> Result<(), String> { Ok(()) }
         fn quit_if_no_windows(&self, _: &str) {}
@@ -235,22 +287,6 @@ mod tests {
     fn tabs(t: &[&str]) -> Item { Item::Chrome { tabs: t.iter().map(|s| s.to_string()).collect() } }
 
     #[test]
-    fn folder_is_the_parent_named_in_the_title() {
-        let found = guess_folder(Some("file:///u/my%20app/src/main.rs"), "main.rs — my app");
-        assert_eq!(found, Some("/u/my app".into()));
-        let nearest = guess_folder(Some("file:///u/app/x/app/a.rs"), "a.rs - app - Visual Studio Code");
-        assert_eq!(nearest, Some("/u/app/x/app".into()));
-    }
-
-    #[test]
-    fn folder_is_unknown_without_a_match() {
-        assert_eq!(guess_folder(None, "a — app"), None);
-        assert_eq!(guess_folder(Some("file:///u/app/a.rs"), "Welcome"), None);
-        // The file's own name is not a folder.
-        assert_eq!(guess_folder(Some("file:///u/x/notes"), "notes"), None);
-    }
-
-    #[test]
     fn snapshot_classifies_windows_and_keeps_frames() {
         let dir = temp("snap");
         std::fs::create_dir_all(dir.join("proj")).unwrap();
@@ -267,7 +303,7 @@ mod tests {
             window("app", "Workspace Groups", None),
         ];
         let out = build_snapshot(&apps, &[chrome(1, &["u"], false), chrome(2, &["secret"], true)], &["app".into()]);
-        let items: Vec<Item> = out.iter().map(|s| s.item.clone()).collect();
+        let items: Vec<Item> = out.iter().map(|r| r.saved.item.clone()).collect();
         assert_eq!(items, vec![
             tabs(&["u"]),
             Item::VsCode { folder: dir.join("proj") },
@@ -276,13 +312,13 @@ mod tests {
             Item::FileManager { folder: dir.join("proj") },
             Item::App { app: "Notes".into() },
         ]);
-        assert_eq!(out[1].frame, Some(Rect { x: 1, y: 2, w: 3, h: 4 }));
+        assert_eq!(out[1].saved.frame, Some(Rect { x: 1, y: 2, w: 3, h: 4 }));
     }
 
     #[test]
     fn snapshot_leaves_an_unknown_code_folder_empty() {
         let out = build_snapshot(&[window("Code", "Welcome", None)], &[], &[]);
-        assert_eq!(out[0].item, Item::VsCode { folder: PathBuf::new() });
+        assert_eq!(out[0].saved.item, Item::VsCode { folder: PathBuf::new() });
     }
 
     #[test]
@@ -356,11 +392,28 @@ mod tests {
     }
 
     #[test]
-    fn update_never_closes_a_window_it_could_not_save() {
+    fn update_follows_the_groups_own_window_not_a_similar_one() {
         let (mut core, fake, id) = opened("lost.json");
-        fake.0.borrow_mut()[0].tabs = vec!["x".into(), "y".into()]; // no saved tab left to recognise it by
+        fake.0.borrow_mut()[0].tabs = vec!["x".into()]; // the group's window moved on
+        fake.0.borrow_mut().push(chrome(50, &["a"], false)); // a personal window now looks like the group
+        core.close(&id, "ask", &fake, &fake).unwrap();
         core.close(&id, "update", &fake, &fake).unwrap();
-        assert_eq!(fake.0.borrow().len(), 1);
-        assert_eq!(core.view(&fake, &fake)[0].problem.as_ref().unwrap().extra_tabs, ["x", "y"]);
+        assert_eq!(core.store.as_ref().unwrap().groups[0].items[0].item, tabs(&["x"]));
+        assert_eq!(fake.0.borrow().iter().map(|w| w.id).collect::<Vec<_>>(), [50]);
+    }
+
+    #[test]
+    fn saving_makes_the_picked_windows_the_groups() {
+        let (file, fake) = (temp("own.json"), Fake::default());
+        let mut core = Core::new(file.clone());
+        fake.0.borrow_mut().extend([chrome(1, &["a"], false), chrome(2, &["b"], false)]);
+        core.save(group("A", vec![tabs(&["a"])]), vec![Some(Handle::Chrome(1))]).unwrap();
+        let id = core.store.as_ref().unwrap().groups[0].id.clone();
+        let rows = core.snapshot(&[], &fake.0.borrow(), &[]);
+        assert_eq!((rows[0].used_by.clone(), rows[1].used_by.len()), (vec![id.clone()], 0));
+        // The group is still known to be open after the app restarts.
+        let mut core = Core::new(file);
+        core.view(&fake, &fake);
+        assert_eq!(core.snapshot(&[], &fake.0.borrow(), &[])[0].used_by, [id]);
     }
 }
