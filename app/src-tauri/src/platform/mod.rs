@@ -32,3 +32,6 @@ pub trait Browser {
     fn open(&self, tabs: &[String], frame: Option<Rect>) -> Result<i64, String>;
     fn close(&self, id: i64) -> Result<(), String>;
 }
+
+#[cfg(target_os = "macos")]
+pub mod mac;
