@@ -7,6 +7,7 @@ fn greet(name: &str) -> String {
 pub mod matching;
 pub mod model;
 pub mod platform;
+pub mod switcher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
