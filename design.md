@@ -1,4 +1,6 @@
-# Workspace groups: first version design (Mac and Windows)
+# Anchor: first version design (Mac and Windows)
+
+Changed 2026-12-24: the app is named Anchor. On Mac it reads and controls Chrome with AppleScript, so the Chrome extension described below is only used on Windows.
 
 Status: waiting for approval. Date: 2026-12-24. Revised after three reviews. Nothing here is tested beyond detection on one Mac.
 

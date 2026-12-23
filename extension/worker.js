@@ -1,4 +1,4 @@
-const HOST = 'org.workspacegroups.host';
+const HOST = 'org.anchorworkspaces.host';
 const MAX_URL = 32 * 1024; // a page can give itself a huge address; it must not break the connection
 let port = null;
 

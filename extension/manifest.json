@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Workspace Groups",
+  "name": "Anchor",
   "version": "0.1.0",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAp9XWkwIUGuSf/mBjoacZlCkAYV4TVosBvrE6g6AWgigwItIVtmbOkpZ/nYfLQlrAZ143Bzv9RBlE1Kg2EQ5eUVrsYTCzK1L3/iXihLb8FqVsKPASiIikRhXaP1X/E4QNJbxkGQbykWzyp4uLkWE9ROELETbPRKmXBGZdrEuKE3tKamuhY05lWEQC3+aQ51WnPDXqeU2vJLPFpAqdVoctxk3k0mrhxJVE4mUE2hWnplvH0NJDePXirOOCa8XcmbfVnwrgycK04N1kv9xInDBY8szpw1cVGRxD8PHbXufuw5heYKdFil3e5tQh02FIv2uteEvuHO4+iKQcsEhpCCW2SQIDAQAB",
   "permissions": ["tabs", "nativeMessaging", "alarms"],

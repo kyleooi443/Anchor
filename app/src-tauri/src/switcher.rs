@@ -121,7 +121,7 @@ impl Screen {
     /// Why this item's windows cannot be seen right now.
     fn unknown(&self, item: &Item) -> Option<String> {
         match (item, &self.chrome) {
-            (Item::Chrome { .. }, Err(e)) => Some(format!("Chrome extension not reachable: {e}")),
+            (Item::Chrome { .. }, Err(e)) => Some(format!("Chrome cannot be read: {e}")),
             (Item::Chrome { .. }, Ok(_)) => None,
             _ => self.stuck.iter().any(|a| a == app_of(item)).then(|| format!("{} is not responding", app_of(item))),
         }
@@ -180,12 +180,12 @@ fn missing_path(item: &Item) -> Option<&std::path::Path> {
     (!path.exists()).then_some(path.as_path())
 }
 
-/// Starts Chrome if it is not running: its extension can only answer then.
+/// Starts Chrome if it is not running: on Windows its extension can only answer then.
 fn read_screen_for(item: &Item, p: &dyn Platform, b: &dyn Browser) -> Result<Screen, String> {
     let mut screen = Screen::read(p, b)?;
     let chrome = matches!(item, Item::Chrome { .. });
     if chrome && screen.chrome.is_err() && !screen.apps.iter().any(|w| w.app == "Google Chrome") {
-        // If it cannot start, the message about the extension below says enough.
+        // If it cannot start, the message about Chrome below says enough.
         let _ = p.open(&Item::App { app: "Google Chrome".into() });
         let start = Instant::now();
         while screen.chrome.is_err() && start.elapsed() < CHROME_TIMEOUT {
@@ -359,17 +359,20 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
     }
 }
 
-pub fn status(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser) -> Status {
-    let Ok(screen) = Screen::read(p, b) else { return Status::Unknown };
+/// Reads the screen once for all groups, because this runs every few seconds.
+pub fn statuses(groups: &[Group], s: &mut Session, p: &dyn Platform, b: &dyn Browser) -> Vec<Status> {
+    let Ok(screen) = Screen::read(p, b) else { return groups.iter().map(|_| Status::Unknown).collect() };
     s.settle(&screen);
-    let present = g.items.iter()
-        .filter(|saved| matches!(resolve(&saved.item, &g.id, s, &screen), Match::One(f) if f.sure))
-        .count();
-    match present {
-        0 => Status::Closed,
-        n if n == g.items.len() => Status::Open,
-        _ => Status::Partly,
-    }
+    groups.iter().map(|g| {
+        let present = g.items.iter()
+            .filter(|saved| matches!(resolve(&saved.item, &g.id, s, &screen), Match::One(f) if f.sure))
+            .count();
+        match present {
+            0 => Status::Closed,
+            n if n == g.items.len() => Status::Open,
+            _ => Status::Partly,
+        }
+    }).collect()
 }
 
 #[cfg(test)]
@@ -466,6 +469,9 @@ mod tests {
     }
     fn open(g: &Group, s: &mut Session, f: &Fake) -> Vec<Failure> { open_group(g, std::slice::from_ref(g), s, f, f) }
     fn close(g: &Group, s: &mut Session, f: &Fake, d: CloseDecision) -> CloseOutcome { close_group(g, s, f, f, d) }
+    fn status(g: &Group, s: &mut Session, p: &Fake, b: &Fake) -> Status {
+        statuses(std::slice::from_ref(g), s, p, b).remove(0)
+    }
     fn restarted(s: &Session, groups: &[Group]) -> Session { Session::restore(&s.open_ids(), groups) }
 
     #[test]
@@ -494,7 +500,7 @@ mod tests {
         let f = Fake::default();
         f.browser_down.set(true);
         let failures = open(&group("g", vec![tabs(&["a"]), app("Notes")]), &mut Session::default(), &f);
-        assert!(failures.len() == 1 && failures[0].reason.contains("extension"));
+        assert!(failures.len() == 1 && failures[0].reason.contains("Chrome cannot be read"));
         assert!(f.has("Notes"));
     }
 

@@ -1,4 +1,4 @@
-# Workspace Groups
+# Anchor
 
 Save the windows you have open as a group, then open or close the whole group from the menu bar (Mac) or tray (Windows).
 
@@ -6,18 +6,26 @@ Save the windows you have open as a group, then open or close the whole group fr
 
 You need [Rust](https://rustup.rs), Node and Google Chrome.
 
-1. In this folder, run `npm install`, then `npm run tauri dev`.
-2. Mac: allow the app you ran that from, such as Terminal, in System Settings > Privacy & Security > Device Control and Data Access (System & App Protection Override from macOS 27.3). Then run it again.
-3. In Chrome, open `chrome://extensions`, turn on Developer mode, choose Load unpacked and pick the `extension` folder next to this one. It connects within 30 seconds.
+### Mac
 
-The first run adds a small file that tells Chrome how to reach the app:
-`~/Library/Application Support/Google/Chrome/NativeMessagingHosts/org.workspacegroups.host.json` on Mac, a registry key under `HKCU\Software\Google\Chrome\NativeMessagingHosts` on Windows.
+1. In this folder, run `npm install`, then `npm run tauri build -- --debug --bundles app`.
+2. Open `src-tauri/target/debug/bundle/macos/Anchor.app`.
+3. Follow the steps it shows: allow it to arrange windows, and choose Allow when macOS asks about Chrome and Finder. A new build has to be allowed again.
+
+No Chrome extension is needed.
+
+### Windows
+
+1. In this folder, run `npm install`, then `npm run tauri dev`.
+2. In Chrome, open `chrome://extensions`, turn on Developer mode, choose Load unpacked and pick the `extension` folder next to this one. It connects within 30 seconds.
+
+The first run adds a registry key under `HKCU\Software\Google\Chrome\NativeMessagingHosts` that tells Chrome how to reach the app.
 
 ## Use it
 
 1. Open the windows for one kind of work.
-2. Choose Save current windows, untick anything else (including the Terminal or VS Code window running this app), and name the group.
-3. Open and Close are in the menu. Turn on "Close the other groups" in a group to switch in one step.
+2. Choose Save Current Windows, untick anything else, and name the group.
+3. Open and Close are in the menu. Turn on "Close other groups when this opens" in a group to switch in one step.
 
 ## Limits
 

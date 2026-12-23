@@ -1,8 +1,12 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
+document.body.classList.toggle("mac", navigator.platform.startsWith("Mac"));
+
 const $ = (id) => document.getElementById(id);
 let listing = { groups: [], setup: [], error: null, document_app: "" };
+let shown = ""; // the listing on screen, as text
+let selected = null; // id of the group on the right
 let editing = null; // { id, rows: [{ saved, ticked, window, title, used_by }] }
 
 // Tab addresses and titles come from web pages: textContent only.
@@ -14,6 +18,39 @@ function el(tag, text, props = {}) {
 
 function button(text, onclick) {
   return el("button", text, { type: "button", onclick });
+}
+
+// Own drawings: Apple's symbols may not be used outside its platforms.
+const ICONS = {
+  Chrome: '<circle cx="9" cy="9" r="7"/><path d="M2 9h14M9 2c4.5 4 4.5 10 0 14M9 2c-4.5 4-4.5 10 0 14"/>',
+  VsCode: '<path d="M6 5 2 9l4 4M12 5l4 4-4 4"/>',
+  Terminal: '<rect x="2" y="3" width="14" height="12" rx="2.5"/><path d="m5 7 2 2-2 2M9.5 11H13"/>',
+  FileManager: '<path d="M2 5.5A1.5 1.5 0 0 1 3.5 4H7l1.5 2h6A1.5 1.5 0 0 1 16 7.5v5A1.5 1.5 0 0 1 14.5 14h-11A1.5 1.5 0 0 1 2 12.5z"/>',
+  Document: '<path d="M4 3.5A1.5 1.5 0 0 1 5.5 2H10l4 4v8.5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 4 14.5zM10 2v4h4"/>',
+  App: '<rect x="2" y="3" width="14" height="12" rx="2.5"/><path d="M2 6.5h14"/>',
+};
+
+function icon(kind) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 18 18");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = ICONS[kind];
+  return svg;
+}
+
+function describe(item) {
+  if (item.kind === "Chrome") return ["Google Chrome", item.tabs.length === 1 ? "1 tab" : `${item.tabs.length} tabs`];
+  if (item.kind === "App") return [item.app, ""];
+  const name = { VsCode: "Visual Studio Code", FileManager: "Folder" }[item.kind] ?? item.kind;
+  return [name, item[pathKey(item)] || "No folder chosen"];
+}
+
+// Two lines, cut with an ellipsis; hovering shows the whole text.
+function words(title, detail) {
+  const box = el("span", undefined, { className: "grow" });
+  box.append(el("span", title, { className: "clip" }));
+  if (detail) box.append(el("span", detail, { className: "clip caption", title: detail, style: "margin: 0" }));
+  return box;
 }
 
 async function run(command, args) {
@@ -30,42 +67,85 @@ async function run(command, args) {
 }
 
 async function refresh() {
-  listing = await invoke("list_groups");
-  $("setup").replaceChildren(...listing.setup.map((step) => el("li", step)));
+  const next = await invoke("list_groups");
+  const text = JSON.stringify(next);
+  if (text === shown) return; // redrawing would lose the keyboard focus
+  shown = text;
+  listing = next;
+  $("setup").replaceChildren(...listing.setup.map(stepCard));
   if (listing.error) {
-    $("error").textContent = `The groups file could not be read, so saving is disabled. ${listing.error}`;
+    $("error").textContent = `The groups file could not be read, so saving is off. ${listing.error}`;
   }
   $("new").disabled = $("save").disabled = Boolean(listing.error);
-  $("groups").replaceChildren(...listing.groups.map(groupRow));
+  draw();
 }
 
-function groupRow({ group, status, problem }) {
-  const row = el("li");
+function stepCard({ title, detail, settings }) {
+  const card = el("div", undefined, { className: "notice" });
+  card.append(el("strong", title), el("p", detail));
+  if (settings) card.append(button("Open System Settings", () => run("open_settings", { page: settings })));
+  return card;
+}
+
+function draw() {
+  if (!listing.groups.some(({ group }) => group.id === selected)) selected = listing.groups[0]?.group.id ?? null;
+  $("groups").replaceChildren(...listing.groups.map(({ group, status }) => {
+    const row = button("", () => { selected = group.id; draw(); });
+    row.className = "plain group";
+    row.setAttribute("aria-current", group.id === selected);
+    row.append(el("span", undefined, { className: `dot ${status.split(" ")[0]}` }), words(group.name, sentence(status)));
+    const li = el("li");
+    li.append(row);
+    return li;
+  }));
+  const current = listing.groups.find(({ group }) => group.id === selected);
+  $("detail").replaceChildren(...(current ? groupDetail(current) : [emptyState()]));
+}
+
+const sentence = (text) => text[0].toUpperCase() + text.slice(1);
+
+function emptyState() {
+  const box = el("div", undefined, { className: "empty" });
+  const start = button("Save Current Windows…", saveScreen);
+  start.className = "primary";
+  start.disabled = Boolean(listing.error);
+  box.append(el("img", undefined, { src: "icon.png", alt: "" }), el("h1", "No Groups Yet"),
+    el("p", "Open the windows you use together, then save them as a group. Open or close them all from the menu bar."), start);
+  return box;
+}
+
+function groupDetail({ group, status, problem }) {
   const close = (decision) => run("close_group", { id: group.id, decision });
-  row.append(
-    el("strong", group.name), " ", el("span", status), " ",
-    button("Open", () => run("open_group", { id: group.id })),
-    button("Close", () => close("ask")),
-    button("Edit", () => edit(group)),
-  );
-  if (!problem) return row;
+  const open = () => run("open_group", { id: group.id });
+  const header = el("div", undefined, { className: "header" });
+  const title = el("div", undefined, { className: "grow" });
+  title.append(el("h1", group.name), el("span", sentence(status), { className: "caption" }));
+  const main = status === "open" ? button("Close", () => close("ask")) : button("Open", open);
+  main.className = "primary";
+  header.append(title, button("Edit…", () => edit(group)));
+  if (status === "partly open" || status === "unknown") header.append(button("Close", () => close("ask")));
+  header.append(main);
+
+  const items = el("ul", undefined, { className: "card" });
+  items.append(...group.items.map(({ item }) => {
+    const li = el("li", undefined, { className: "row" });
+    li.append(icon(item.kind), words(...describe(item)));
+    return li;
+  }));
+  if (!problem) return [header, items];
+
   const box = el("div", undefined, { className: "notice" });
   box.append(...problem.messages.map((m) => el("p", m)));
   if (problem.extra_tabs.length) {
-    const tabs = el("ul");
-    tabs.append(...problem.extra_tabs.map((tab) => el("li", tab)));
-    box.append(
-      el("p", "These tabs were added since the group was saved:"), tabs,
-      button("Update group, then close", () => close("update")),
-      button("Keep that window open", () => close("keep")),
-      button("Close without saving them", () => close("close")),
-    );
+    box.append(el("p", "These tabs were added since the group was saved:"),
+      ...problem.extra_tabs.map((tab) => el("p", tab, { className: "caption" })),
+      button("Update Group and Close", () => close("update")),
+      button("Keep Window Open", () => close("keep")),
+      button("Close Without Saving", () => close("close")));
   } else {
-    box.append(button("Retry", () =>
-      problem.action === "close" ? close("ask") : run("open_group", { id: group.id })));
+    box.append(button("Try Again", () => problem.action === "close" ? close("ask") : open()));
   }
-  row.append(box);
-  return row;
+  return [header, box, items];
 }
 
 function pathKey(item) {
@@ -75,32 +155,33 @@ function pathKey(item) {
 function itemRow(row) {
   const { item } = row.saved;
   const li = el("li");
-  const label = el("label");
+  const label = el("label", undefined, { className: "row" });
   const box = el("input", undefined, { type: "checkbox", checked: row.ticked });
   box.onchange = () => { row.ticked = box.checked; };
   const key = pathKey(item);
-  const name = { VsCode: "VS Code", FileManager: "Folder" }[item.kind] ?? item.kind;
-  label.append(box, " ", el("b", item.kind === "App" ? item.app : name), " ");
-  if (key) label.append(el("span", item[key] || "no folder chosen"));
-  if (row.title) label.append(" ", el("small", row.title));
+  const [name, detail] = describe(item);
   const others = listing.groups.filter(({ group }) => group.id !== editing.id && row.used_by?.includes(group.id));
-  if (others.length) label.append(" ", el("em", `used by ${others.map(({ group }) => group.name).join(", ")}`));
-  li.append(label);
+  const used = others.length ? `Used by ${others.map(({ group }) => group.name).join(", ")}` : "";
+  label.append(box, icon(item.kind), words(name, [detail, row.title, used].filter(Boolean).join(" · ")));
   if (key) {
-    li.append(button("Change", async () => {
+    label.append(button("Change…", async () => {
       const path = await run("pick_path", { file: key === "path" });
       if (path) { item[key] = path; drawItems(); }
     }));
   }
+  li.append(label);
   if (item.kind === "Chrome") {
-    const tabs = el("ul");
+    const tabs = el("ul", undefined, { className: "tabs" });
     item.tabs.forEach((tab, index) => {
-      const entry = el("li", tab);
-      entry.append(button("Remove", () => {
+      const entry = el("li");
+      const remove = button("Remove", () => {
         item.tabs.splice(index, 1);
         if (!item.tabs.length) editing.rows.splice(editing.rows.indexOf(row), 1);
         drawItems();
-      }));
+      });
+      remove.className = "plain";
+      remove.setAttribute("aria-label", `Remove ${tab}`);
+      entry.append(el("span", tab, { className: "grow clip caption", title: tab, style: "margin: 0" }), remove);
       tabs.append(entry);
     });
     li.append(tabs);
@@ -125,19 +206,22 @@ async function snapshotRows(id) {
 
 function showEditor(group, rows) {
   editing = { id: group.id, rows };
-  $("editor-title").textContent = group.id ? "Edit group" : "New group";
+  $("editor-title").textContent = group.id ? "Edit Group" : "New Group";
   $("name").value = group.name;
   $("close-others").checked = group.close_others;
   $("update").hidden = !group.id;
   drawItems();
-  $("list").hidden = true;
+  $("detail").hidden = true;
+  $("sidebar").inert = true; // choosing another group would lose the edit
   $("editor").hidden = false;
+  $("name").focus();
 }
 
 function showList() {
   editing = null;
   $("editor").hidden = true;
-  $("list").hidden = false;
+  $("sidebar").inert = false;
+  $("detail").hidden = false;
 }
 
 function edit(group) {
@@ -175,9 +259,21 @@ $("editor").onsubmit = async (event) => {
     close_others: $("close-others").checked,
     items: rows.map((row) => row.saved),
   };
+  const before = listing.groups.map((known) => known.group.id);
   await run("save_group", { group, windows: rows.map((row) => row.window ?? null) });
   showList();
+  await refresh();
+  selected = listing.groups.find((known) => !before.includes(known.group.id))?.group.id ?? selected;
+  draw();
 };
+
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && editing) showList();
+  if (event.key.toLowerCase() === "n" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    saveScreen();
+  }
+});
 
 listen("changed", refresh);
 listen("save-screen", saveScreen);

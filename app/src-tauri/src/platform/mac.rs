@@ -1,21 +1,28 @@
-use super::{Platform, Window, WindowId, SETTLE};
+use super::{Browser, ChromeWindow, Platform, Window, WindowId, SETTLE};
 use crate::matching::find_opened;
 use crate::model::{Item, Rect};
 use accessibility_sys::*;
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, TCFType};
+use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 use core_graphics::geometry::{CGPoint, CGSize};
 use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll};
+use objc2_foundation::NSString;
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub fn has_permission() -> bool {
-    unsafe { AXIsProcessTrusted() }
+/// `ask` makes macOS show its own request, which also adds this app to the list in System Settings.
+pub fn has_permission(ask: bool) -> bool {
+    let options = CFDictionary::from_CFType_pairs(&[(
+        unsafe { CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt) },
+        CFBoolean::from(ask),
+    )]);
+    unsafe { AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) }
 }
 
 /// The program and arguments that open an item.
@@ -27,7 +34,7 @@ fn command(item: &Item) -> Result<(String, Vec<String>), String> {
         Item::Document { app, path } => ("open".into(), vec!["-a".into(), app.clone(), text(path)]),
         Item::Terminal { folder } => ("open".into(), vec!["-a".into(), "Terminal".into(), text(folder)]),
         Item::FileManager { folder } => ("open".into(), vec![text(folder)]),
-        Item::Chrome { .. } => return Err("Chrome tabs are opened by the extension".into()),
+        Item::Chrome { .. } => return Err("Chrome tabs are opened by Chrome".into()),
     })
 }
 
@@ -202,7 +209,7 @@ impl Mac {
 
 impl Platform for Mac {
     fn windows(&self) -> Result<Vec<Window>, String> {
-        if !has_permission() {
+        if !has_permission(false) {
             return Err("allow this app under Privacy & Security > Device Control and Data Access".into());
         }
         let mut out = Vec::new();
@@ -299,6 +306,124 @@ impl Platform for Mac {
     }
 }
 
+/// Chrome through its own AppleScript support, so nobody has to install an extension.
+/// shortcut: one Chrome profile set, and web apps count as windows; needs an extension to tell them apart.
+#[derive(Default)]
+pub struct Chrome;
+
+const CHROME: &str = "com.google.Chrome";
+
+// Constant scripts: addresses come from web pages, so they are only ever passed as arguments.
+const CHROME_LIST: &str = r#"on run
+if application id "com.google.Chrome" is not running then return ""
+set sep to character id 31
+set AppleScript's text item delimiters to sep
+with timeout of 5 seconds
+tell application id "com.google.Chrome"
+set out to ""
+repeat with w in windows
+set b to bounds of w
+set out to out & (id of w) & sep & (mode of w) & sep & (item 1 of b) & sep & (item 2 of b) & sep & (item 3 of b) & sep & (item 4 of b) & sep & ((URL of tabs of w) as text) & (character id 30)
+end repeat
+return out
+end tell
+end timeout
+end run"#;
+
+const CHROME_OPEN: &str = r#"on run argv
+with timeout of 15 seconds
+tell application id "com.google.Chrome"
+set w to make new window
+set URL of active tab of w to item 5 of argv
+repeat with i from 6 to count of argv
+tell w to make new tab with properties {URL:item i of argv}
+end repeat
+set active tab index of w to 1
+if item 1 of argv is not "" then
+try
+set bounds of w to {(item 1 of argv) as integer, (item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer}
+end try
+end if
+return (id of w) as text
+end tell
+end timeout
+end run"#;
+
+const CHROME_CLOSE: &str = r#"on run argv
+with timeout of 5 seconds
+tell application id "com.google.Chrome"
+repeat with w in windows
+if ((id of w) as text) is (item 1 of argv) then
+close w
+return
+end if
+end repeat
+end tell
+end timeout
+end run"#;
+
+fn chrome_script(script: &str, args: &[String]) -> Result<String, String> {
+    let out = std::process::Command::new("/usr/bin/osascript").args(["-e", script, "--"]).args(args).output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches('\n').to_string());
+    }
+    Err(chrome_error(&String::from_utf8_lossy(&out.stderr)))
+}
+
+fn chrome_error(message: &str) -> String {
+    if message.contains("-1743") {
+        "allow Anchor to control Google Chrome in Privacy & Security > Automation".into()
+    } else if message.contains("-1712") {
+        "Chrome did not answer in time".into()
+    } else {
+        message.trim().to_string()
+    }
+}
+
+fn chrome_windows(listing: &str) -> Vec<ChromeWindow> {
+    listing.split('\u{1e}').filter_map(|record| {
+        let mut field = record.split('\u{1f}');
+        let id = field.next()?.trim().parse().ok()?;
+        let incognito = field.next()? != "normal";
+        let mut side = || field.next()?.parse::<i32>().ok();
+        let (x, y, right, bottom) = (side()?, side()?, side()?, side()?);
+        // A page can give itself a huge address.
+        let tabs = field.map(|url| url.chars().take(32 * 1024).collect()).collect();
+        Some(ChromeWindow { id, tabs, frame: Rect { x, y, w: right - x, h: bottom - y }, incognito })
+    }).collect()
+}
+
+impl Browser for Chrome {
+    fn windows(&self) -> Result<Vec<ChromeWindow>, String> {
+        let installed = NSWorkspace::sharedWorkspace()
+            .URLForApplicationWithBundleIdentifier(&NSString::from_str(CHROME)).is_some();
+        if !installed { return Ok(vec![]); }
+        Ok(chrome_windows(&chrome_script(CHROME_LIST, &[])?))
+    }
+
+    fn open(&self, tabs: &[String], frame: Option<Rect>) -> Result<i64, String> {
+        let mut args = match frame {
+            Some(f) => [f.x, f.y, f.x + f.w, f.y + f.h].map(|n| n.to_string()).to_vec(),
+            None => vec![String::new(); 4],
+        };
+        args.extend(tabs.iter().cloned());
+        chrome_script(CHROME_OPEN, &args)?.parse().map_err(|_| "Chrome did not return a window".into())
+    }
+
+    fn close(&self, id: i64) -> Result<(), String> {
+        chrome_script(CHROME_CLOSE, &[id.to_string()])?;
+        let start = Instant::now();
+        while self.windows()?.iter().any(|w| w.id == id) {
+            if start.elapsed() > Duration::from_secs(10) {
+                return Err("still open; a page may be asking whether to leave".into());
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +472,29 @@ mod tests {
         assert_eq!(finder_folder(&listing, "app", 9, 9), None);
         assert_eq!(finder_folder(&listing, "other", 10, 40), None);
         assert_eq!(finder_folder(&row(10, "file:///a/app/"), "app", 9, 9).as_deref(), Some("file:///a/app/"));
+    }
+
+    #[test]
+    fn chrome_listing_becomes_windows() {
+        let row = |fields: &[&str]| fields.join("\u{1f}") + "\u{1e}";
+        let listing = row(&["7", "normal", "-100", "30", "700", "630", "https://a.test/", "https://b.test/?x=1,2"])
+            + &row(&["8", "incognito", "0", "0", "10", "10", "https://c.test/"]);
+        let windows = chrome_windows(&listing);
+        assert_eq!(windows.len(), 2);
+        assert_eq!((windows[0].id, windows[0].incognito, windows[1].incognito), (7, false, true));
+        assert_eq!(windows[0].tabs, ["https://a.test/", "https://b.test/?x=1,2"]);
+        assert_eq!(windows[0].frame, Rect { x: -100, y: 30, w: 800, h: 600 });
+        assert!(chrome_windows("").is_empty());
+    }
+
+    #[test]
+    fn a_refused_chrome_says_where_to_allow_it() {
+        assert!(chrome_error("execution error: Not authorized to send Apple events to Google Chrome. (-1743)").contains("Automation"));
+    }
+
+    #[test]
+    fn script_arguments_are_data_even_when_they_look_like_options() {
+        let echo = "on run argv\nreturn (item 1 of argv) & \"|\" & (item 2 of argv)\nend run";
+        assert_eq!(chrome_script(echo, &["-100".into(), "\" & quit".into()]).unwrap(), "-100|\" & quit");
     }
 }

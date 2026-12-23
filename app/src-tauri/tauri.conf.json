@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Workspace Groups",
+  "productName": "Anchor",
   "version": "0.1.0",
-  "identifier": "org.workspacegroups.app",
+  "identifier": "org.anchorworkspaces.anchor",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,9 +10,13 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Workspace Groups",
-        "width": 800,
-        "height": 600
+        "title": "Anchor",
+        "width": 820,
+        "height": 560,
+        "minWidth": 640,
+        "minHeight": 420,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
       }
     ],
     "security": {
@@ -28,6 +32,12 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
-  }
+    ],
+    "macOS": {
+      "signingIdentity": "-",
+      "entitlements": "entitlements.plist"
+    },
+    "category": "Productivity"
+  },
+  "mainBinaryName": "Anchor"
 }

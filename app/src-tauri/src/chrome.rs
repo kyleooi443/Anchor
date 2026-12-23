@@ -1,3 +1,4 @@
+//! The app's files, and the link to the Chrome extension that Windows needs.
 use crate::model::Rect;
 use crate::platform::{Browser, ChromeWindow};
 use interprocess::local_socket::{prelude::*, ListenerOptions, Name, Stream};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 // The extension shortens long addresses, so only a broken message is larger.
 const MAX_FRAME: usize = 16 * 1024 * 1024;
-const HOST: &str = "org.workspacegroups.host";
+const HOST: &str = "org.anchorworkspaces.host";
 // From the "key" in extension/manifest.json.
 const EXTENSION_ID: &str = "inlcagknbadkldiacichjdnhjeanddnk";
 
@@ -37,10 +38,10 @@ pub fn read_frame(input: &mut impl Read) -> io::Result<Value> {
 /// Where the app keeps its files. On Mac the folder is private to the user.
 pub fn data_dir() -> PathBuf {
     #[cfg(windows)]
-    let dir = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("org.workspacegroups");
+    let dir = PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("org.anchorworkspaces");
     #[cfg(not(windows))]
     let dir = PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-        .join("Library/Application Support/org.workspacegroups");
+        .join("Library/Application Support/org.anchorworkspaces");
     // Tests must not touch the user's real files.
     #[cfg(test)]
     let dir = { let _ = dir; std::env::temp_dir().join(format!("wg-data-{}", std::process::id())) };
@@ -174,7 +175,7 @@ impl Browser for ChromeBridge {
     }
 }
 
-/// Chrome starts this process; it passes messages between Chrome and the running app.
+/// Windows only: Chrome starts this process; it passes messages between Chrome and the running app.
 pub fn run_relay() {
     let Ok(stream) = connect(&default_endpoint()) else { return };
     if !secret().is_ok_and(|secret| trusted(&stream, &secret)) { return; }
@@ -197,7 +198,7 @@ pub fn run_relay() {
 pub fn register_host() -> Result<(), String> {
     let manifest = json!({
         "name": HOST,
-        "description": "Workspace Groups",
+        "description": "Anchor",
         "path": std::env::current_exe().map_err(|e| e.to_string())?,
         "type": "stdio",
         "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],

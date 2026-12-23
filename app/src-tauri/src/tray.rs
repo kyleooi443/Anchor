@@ -2,7 +2,7 @@
 use crate::{change, show, App};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem, Submenu};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -19,9 +19,12 @@ pub fn start(handle: &AppHandle) -> tauri::Result<()> {
     handle.manage(Shown::default());
     let mut tray = TrayIconBuilder::with_id(ID)
         .menu(&menu(handle, &[])?)
-        .tooltip("Workspace Groups")
+        .tooltip("Anchor")
         .on_menu_event(|handle, event| clicked(handle, event.id().as_ref()));
-    if let Some(icon) = handle.default_window_icon() {
+    if cfg!(target_os = "macos") {
+        // A template image: macOS colours it to suit the menu bar.
+        tray = tray.icon_templated(tauri::include_image!("icons/tray.png"));
+    } else if let Some(icon) = handle.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
     tray.build(handle)?;
@@ -34,7 +37,7 @@ pub fn start(handle: &AppHandle) -> tauri::Result<()> {
         if let Some(lines) = lines {
             apply(&handle, lines);
         }
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(15));
     });
     Ok(())
 }
@@ -76,13 +79,17 @@ fn menu(handle: &AppHandle, lines: &[Line]) -> tauri::Result<Menu<tauri::Wry>> {
         sub.append(&item(format!("close:{}", line.id), "Close")?)?;
         if line.failed {
             sub.append(&item(format!("retry:{}", line.id), "Retry")?)?;
-            sub.append(&item("show".into(), "Show what failed")?)?;
+            sub.append(&item("show".into(), "Show What Failed")?)?;
         }
         menu.append(&sub)?;
     }
-    menu.append(&item("save".into(), "Save current windows…")?)?;
-    menu.append(&item("show".into(), "Edit groups…")?)?;
-    menu.append(&item("quit".into(), "Quit")?)?;
+    if !lines.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(handle)?)?;
+    }
+    menu.append(&item("save".into(), "Save Current Windows…")?)?;
+    menu.append(&item("show".into(), "Edit Groups…")?)?;
+    menu.append(&PredefinedMenuItem::separator(handle)?)?;
+    menu.append(&item("quit".into(), "Quit Anchor")?)?;
     Ok(menu)
 }
 

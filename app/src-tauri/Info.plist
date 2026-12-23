@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Reads which folder each Finder window shows, so groups can save and reopen it.</string>
+  <string>Anchor saves and reopens your Chrome tabs and Finder folders as part of a group.</string>
 </dict>
 </plist>

@@ -2,7 +2,7 @@
 use crate::matching::{file_path, guess_folder};
 use crate::model::{Group, Item, Saved, Store};
 use crate::platform::{Browser, ChromeWindow, Platform, Window};
-use crate::switcher::{chrome_window, close_group, open_group, status, CloseDecision, CloseOutcome, Failure, Handle, Session, Status};
+use crate::switcher::{chrome_window, close_group, open_group, statuses, CloseDecision, CloseOutcome, Failure, Handle, Session, Status};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -226,8 +226,9 @@ impl Core {
 
     pub fn view(&mut self, p: &dyn Platform, b: &dyn Browser) -> Vec<GroupView> {
         let groups = self.store.as_ref().map(|s| s.groups.clone()).unwrap_or_default();
-        groups.into_iter().map(|g| GroupView {
-            status: match status(&g, &mut self.session, p, b) {
+        let statuses = statuses(&groups, &mut self.session, p, b);
+        groups.into_iter().zip(statuses).map(|(g, status)| GroupView {
+            status: match status {
                 Status::Open => "open",
                 Status::Partly => "partly open",
                 Status::Closed => "closed",
@@ -300,7 +301,7 @@ mod tests {
             window("Notes", "n", None),
             window("Notes", "m", None),
             window("Google Chrome", "c", None),
-            window("app", "Workspace Groups", None),
+            window("app", "Anchor", None),
         ];
         let out = build_snapshot(&apps, &[chrome(1, &["u"], false), chrome(2, &["secret"], true)], &["app".into()]);
         let items: Vec<Item> = out.iter().map(|r| r.saved.item.clone()).collect();

@@ -6,30 +6,40 @@ pub mod platform;
 pub mod switcher;
 mod tray;
 
-use chrome::ChromeBridge;
 use commands::{Core, GroupView, Row};
-use model::{Group, Rect};
-use platform::{Browser, ChromeWindow, Platform};
+use model::Group;
+use platform::{Browser, Platform};
 use serde::Serialize;
 use std::sync::Mutex;
 use switcher::Handle;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(target_os = "macos")]
-type Native = platform::mac::Mac;
+use platform::mac::{Chrome, Mac as Native};
 #[cfg(target_os = "windows")]
-type Native = platform::windows::Win;
+use platform::windows::Win as Native;
 
 /// The extension connection, or why it could not be started.
-struct Chrome(Result<ChromeBridge, String>);
+#[cfg(target_os = "windows")]
+struct Chrome(Result<chrome::ChromeBridge, String>);
 
-impl Chrome {
-    fn bridge(&self) -> Result<&ChromeBridge, String> { self.0.as_ref().map_err(Clone::clone) }
+#[cfg(target_os = "windows")]
+impl Default for Chrome {
+    fn default() -> Self {
+        Chrome(chrome::register_host().map_err(|e| format!("could not register with Chrome: {e}"))
+            .and_then(|_| chrome::ChromeBridge::listen(&chrome::default_endpoint())))
+    }
 }
 
+#[cfg(target_os = "windows")]
+impl Chrome {
+    fn bridge(&self) -> Result<&chrome::ChromeBridge, String> { self.0.as_ref().map_err(Clone::clone) }
+}
+
+#[cfg(target_os = "windows")]
 impl Browser for Chrome {
-    fn windows(&self) -> Result<Vec<ChromeWindow>, String> { self.bridge()?.windows() }
-    fn open(&self, tabs: &[String], frame: Option<Rect>) -> Result<i64, String> { self.bridge()?.open(tabs, frame) }
+    fn windows(&self) -> Result<Vec<platform::ChromeWindow>, String> { self.bridge()?.windows() }
+    fn open(&self, tabs: &[String], frame: Option<model::Rect>) -> Result<i64, String> { self.bridge()?.open(tabs, frame) }
     fn close(&self, id: i64) -> Result<(), String> { self.bridge()?.close(id) }
 }
 
@@ -37,37 +47,74 @@ struct App {
     core: Mutex<Core>,
     platform: Native,
     chrome: Chrome,
-    register_error: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Listing {
     groups: Vec<GroupView>,
     error: Option<String>,
-    setup: Vec<String>,
+    setup: Vec<Step>,
     /// The app a picked document opens with; empty means the system default.
     document_app: &'static str,
 }
 
-fn setup_steps(app: &App) -> Vec<String> {
+/// Something the user must still allow or install.
+#[derive(Serialize)]
+struct Step {
+    title: &'static str,
+    detail: String,
+    /// The page `open_settings` can open for this step.
+    settings: Option<&'static str>,
+}
+
+#[cfg(target_os = "macos")]
+fn setup_steps(app: &App) -> Vec<Step> {
     let mut steps = Vec::new();
-    #[cfg(target_os = "macos")]
-    if !platform::mac::has_permission() {
-        steps.push(format!("Allow {} to control windows in System Settings > Privacy & Security > \
-            Device Control and Data Access, then reopen this app. The page is called System & App Protection \
-            Override from macOS 27.3, and Accessibility before macOS 27.",
-            if cfg!(debug_assertions) { "Terminal (or whichever app started this one)" } else { "Workspace Groups" }));
+    if !platform::mac::has_permission(false) {
+        // Run outside its bundle, macOS asks on behalf of the program that started it.
+        let bundled = std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains(".app/Contents/"));
+        let name = if bundled { "Anchor" } else { "the app you started Anchor from, such as Terminal," };
+        steps.push(Step {
+            title: "Allow Anchor to Arrange Windows",
+            detail: format!("Turn on {name} in Device Control and Data Access. \
+                If this message stays, quit and reopen Anchor."),
+            settings: Some("windows"),
+        });
     }
     if let Err(e) = app.chrome.windows() {
-        steps.push(format!("Chrome is not connected ({e}). Open Chrome, go to chrome://extensions, \
-            turn on Developer mode, choose Load unpacked and pick {}. It can take 30 seconds to connect.",
-            // The path is only true on the computer that built the app.
-            if cfg!(debug_assertions) { concat!(env!("CARGO_MANIFEST_DIR"), "/../../extension") } else { "the extension folder" }));
-    }
-    if let Some(e) = &app.register_error {
-        steps.push(format!("Could not register with Chrome: {e}"));
+        steps.push(Step { title: "Allow Anchor to Use Google Chrome",
+            detail: format!("Your tabs cannot be saved yet: {e}."), settings: Some("automation") });
     }
     steps
+}
+
+#[cfg(target_os = "windows")]
+fn setup_steps(app: &App) -> Vec<Step> {
+    let Err(e) = app.chrome.windows() else { return vec![] };
+    vec![Step {
+        title: "Connect Google Chrome",
+        detail: format!("Open chrome://extensions, turn on Developer mode, choose Load unpacked and pick {}. \
+            It connects within 30 seconds ({e}).",
+            // The path is only true on the computer that built the app.
+            if cfg!(debug_assertions) { concat!(env!("CARGO_MANIFEST_DIR"), "/../../extension") } else { "the extension folder" }),
+        settings: None,
+    }]
+}
+
+#[tauri::command]
+async fn open_settings(page: String) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let anchor = if page == "automation" { "Privacy_Automation" } else {
+            platform::mac::has_permission(true);
+            "Privacy_Accessibility"
+        };
+        std::process::Command::new("open")
+            .arg(format!("x-apple.systempreferences:com.apple.preference.security?{anchor}"))
+            .status().map_err(|e| e.to_string())?;
+    }
+    let _ = page;
+    Ok(())
 }
 
 /// Runs slow window work off the UI thread.
@@ -183,14 +230,13 @@ pub fn run() {
         // Two copies would fight over Chrome and the groups file.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, open_group, close_group, pick_path])
+        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, open_group, close_group, pick_path, open_settings])
         .setup(|app| {
             let dir = chrome::data_dir();
             app.manage(App {
                 core: Mutex::new(Core::new(dir.join("groups.json"))),
                 platform: Native::default(),
-                chrome: Chrome(ChromeBridge::listen(&chrome::default_endpoint())),
-                register_error: chrome::register_host().err(),
+                chrome: Chrome::default(),
             });
             tray::start(app.handle())?;
             Ok(())
