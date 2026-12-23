@@ -23,8 +23,48 @@ fn command(item: &Item) -> Result<(String, Vec<String>), String> {
     Ok(match item {
         Item::VsCode { folder } => (vscode_cli(), vec!["-n".into(), text(folder)]),
         Item::App { app } => ("open".into(), vec!["-a".into(), app.clone()]),
-        _ => return Err("this kind of item is not supported yet".into()),
+        Item::Document { app, path } => ("open".into(), vec!["-a".into(), app.clone(), text(path)]),
+        Item::Terminal { folder } => ("open".into(), vec!["-a".into(), "Terminal".into(), text(folder)]),
+        Item::FileManager { folder } => ("open".into(), vec![text(folder)]),
+        Item::Chrome { .. } => return Err("Chrome tabs are opened by the extension".into()),
     })
+}
+
+// Finder windows may not report AXDocument, so ask Finder. A constant script: no user text goes in it.
+const FINDER_WINDOWS: &str = r#"with timeout of 5 seconds
+tell application "Finder"
+set out to ""
+repeat with w in Finder windows
+try
+set b to bounds of w
+set out to out & (name of w) & (character id 31) & (item 1 of b) & (character id 31) & (item 2 of b) & (character id 31) & (URL of (target of w)) & (character id 30)
+end try
+end repeat
+return out
+end tell
+end timeout"#;
+
+/// Empty if Automation is refused or times out: the window then has no folder and is never matched.
+fn finder_windows() -> String {
+    std::process::Command::new("/usr/bin/osascript").args(["-e", FINDER_WINDOWS]).output()
+        .ok().filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default()
+}
+
+/// The folder URL of the window with this title, told apart by position. None if unsure.
+fn finder_folder(listing: &str, title: &str, x: i32, y: i32) -> Option<String> {
+    let named: Vec<(bool, &str)> = listing.split('\u{1e}')
+        .filter_map(|record| {
+            let mut field = record.trim_start_matches('\n').split('\u{1f}');
+            let (name, left, top, url) = (field.next()?, field.next()?, field.next()?, field.next()?);
+            (name == title).then(|| (left.parse() == Ok(x) && top.parse() == Ok(y), url))
+        })
+        .collect();
+    let there = named.iter().any(|(there, _)| *there);
+    let mut urls = named.iter().filter(|(at, _)| *at == there).map(|(_, url)| *url);
+    let first = urls.next()?;
+    urls.all(|url| url == first).then(|| first.to_string())
 }
 
 fn vscode_cli() -> String {
@@ -138,15 +178,22 @@ impl Platform for Mac {
             return Err("allow this app under Privacy & Security > Device Control and Data Access".into());
         }
         let mut out = Vec::new();
+        let mut finder = None; // asked at most once, and only if a Finder window needs it
         for (app, pid, _) in regular_apps() {
             for window in app_windows(pid) {
                 let at: Point = point_or_size(&window, "AXPosition", kAXValueTypeCGPoint);
                 let size: Point = point_or_size(&window, "AXSize", kAXValueTypeCGSize);
+                let title = text(&window, "AXTitle").unwrap_or_default();
+                let mut document = text(&window, "AXDocument");
+                if document.is_none() && app == "Finder" {
+                    let listing = finder.get_or_insert_with(finder_windows);
+                    document = finder_folder(listing, &title, at.0 as i32, at.1 as i32);
+                }
                 out.push(Window {
                     id: self.id(pid, &window),
                     app: app.clone(),
-                    title: text(&window, "AXTitle").unwrap_or_default(),
-                    document: text(&window, "AXDocument"),
+                    title,
+                    document,
                     frame: Rect { x: at.0 as i32, y: at.1 as i32, w: size.0 as i32, h: size.1 as i32 },
                     tabs: tab_count(&window),
                 });
@@ -239,5 +286,37 @@ mod tests {
     fn plain_app_opens_by_name() {
         let (program, args) = command(&Item::App { app: "Notes".into() }).unwrap();
         assert_eq!((program.as_str(), args), ("open", vec!["-a".to_string(), "Notes".to_string()]));
+    }
+
+    #[test]
+    fn document_opens_in_its_app_with_the_path_as_one_argument() {
+        let item = Item::Document { app: "Preview".into(), path: "/u/a b \"c\".pdf".into() };
+        let (program, args) = command(&item).unwrap();
+        assert_eq!(program, "open");
+        assert_eq!(args, ["-a", "Preview", "/u/a b \"c\".pdf"]);
+    }
+
+    #[test]
+    fn terminal_opens_the_folder_and_runs_nothing() {
+        let (program, args) = command(&Item::Terminal { folder: "/u/code".into() }).unwrap();
+        assert_eq!(program, "open");
+        assert_eq!(args, ["-a", "Terminal", "/u/code"]);
+    }
+
+    #[test]
+    fn file_manager_opens_the_folder() {
+        let (program, args) = command(&Item::FileManager { folder: "/u/code".into() }).unwrap();
+        assert_eq!(program, "open");
+        assert_eq!(args, ["/u/code"]);
+    }
+
+    #[test]
+    fn finder_folder_is_found_by_title_then_position_and_never_guessed() {
+        let row = |x: i32, url: &str| format!("app\u{1f}{x}\u{1f}40\u{1f}{url}\u{1e}");
+        let listing = row(10, "file:///a/app/") + &row(500, "file:///b/app/");
+        assert_eq!(finder_folder(&listing, "app", 500, 40).as_deref(), Some("file:///b/app/"));
+        assert_eq!(finder_folder(&listing, "app", 9, 9), None);
+        assert_eq!(finder_folder(&listing, "other", 10, 40), None);
+        assert_eq!(finder_folder(&row(10, "file:///a/app/"), "app", 9, 9).as_deref(), Some("file:///a/app/"));
     }
 }
