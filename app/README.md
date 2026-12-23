@@ -24,8 +24,9 @@ The first run adds a registry key under `HKCU\Software\Google\Chrome\NativeMessa
 ## Use it
 
 1. Open the windows for one kind of work.
-2. Choose Save Current Windows, untick anything else, and name the group.
+2. Choose Save Current Windows, untick anything else, and name the group. Add Window adds what is not open now: a Chrome window with the addresses you type, an app, a folder or a document.
 3. Open and Close are in the menu. Turn on "Close other groups when this opens" in a group to switch in one step.
+4. To change or delete a group, select it and choose Edit. Deleting a group leaves its windows open.
 
 ## Limits
 
@@ -35,4 +36,4 @@ The first run adds a registry key under `HKCU\Software\Google\Chrome\NativeMessa
 
 ## Tests
 
-`cargo test --lib` in `src-tauri`.
+`cargo test --lib` in `src-tauri`, and `node --test` in this folder.

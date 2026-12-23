@@ -1,3 +1,5 @@
+import { webAddress } from "./address.js";
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
@@ -7,7 +9,7 @@ const $ = (id) => document.getElementById(id);
 let listing = { groups: [], setup: [], error: null, document_app: "" };
 let shown = ""; // the listing on screen, as text
 let selected = null; // id of the group on the right
-let editing = null; // { id, rows: [{ saved, ticked, window, title, used_by }] }
+let editing = null; // { id, name, rows: [{ saved, ticked, window, title, used_by, expanded, draft, problem }] }
 
 // Tab addresses and titles come from web pages: textContent only.
 function el(tag, text, props = {}) {
@@ -44,7 +46,7 @@ function icon(item) {
 }
 
 function describe(item) {
-  if (item.kind === "Chrome") return ["Google Chrome", item.tabs.length === 1 ? "1 tab" : `${item.tabs.length} tabs`];
+  if (item.kind === "Chrome") return ["Google Chrome", ["No tabs yet", "1 tab"][item.tabs.length] ?? `${item.tabs.length} tabs`];
   if (item.kind === "App") return [item.app, ""];
   const name = { VsCode: "Visual Studio Code", FileManager: "Folder" }[item.kind] ?? item.kind;
   return [name, item[pathKey(item)] || "No folder chosen"];
@@ -65,6 +67,7 @@ async function run(command, args) {
     return await invoke(command, args);
   } catch (error) {
     $("error").textContent = String(error);
+    $("error").scrollIntoView({ block: "nearest" });
     throw error;
   } finally {
     document.body.classList.remove("busy");
@@ -119,7 +122,7 @@ function emptyState() {
   return box;
 }
 
-function groupDetail({ group, status, problem }) {
+function groupDetail({ group, status, problem, windows }) {
   const close = (decision) => run("close_group", { id: group.id, decision });
   const open = () => run("open_group", { id: group.id });
   const header = el("div", undefined, { className: "header" });
@@ -127,7 +130,7 @@ function groupDetail({ group, status, problem }) {
   title.append(el("h1", group.name), el("span", sentence(status), { className: "caption" }));
   const main = status === "open" ? button("Close", () => close("ask")) : button("Open", open);
   main.className = "primary";
-  header.append(title, button("Edit…", () => edit(group)));
+  header.append(title, button("Edit…", () => edit(group, windows)));
   if (status === "partly open" || status === "unknown") header.append(button("Close", () => close("ask")));
   header.append(main);
 
@@ -176,12 +179,13 @@ function itemRow(row) {
   }
   li.append(label);
   if (item.kind === "Chrome") {
-    const tabs = el("ul", undefined, { className: "tabs" });
+    const box = el("details", undefined, { className: "tabs", open: Boolean(row.expanded) });
+    box.ontoggle = () => { row.expanded = box.open; };
+    const tabs = el("ul");
     item.tabs.forEach((tab, index) => {
       const entry = el("li");
       const remove = button("Remove", () => {
         item.tabs.splice(index, 1);
-        if (!item.tabs.length) editing.rows.splice(editing.rows.indexOf(row), 1);
         drawItems();
       });
       remove.className = "plain";
@@ -189,9 +193,44 @@ function itemRow(row) {
       entry.append(el("span", tab, { className: "grow clip caption", title: tab, style: "margin: 0" }), remove);
       tabs.append(entry);
     });
-    li.append(tabs);
+    box.append(el("summary", "Tabs"), tabs, tabForm(row));
+    li.append(box);
   }
   return li;
+}
+
+function tabForm(row) {
+  const line = el("div", undefined, { className: "row" });
+  const field = el("input", undefined, { className: "grow", value: row.draft ?? "", placeholder: "github.com", spellcheck: false });
+  field.setAttribute("aria-label", "Address of the new tab");
+  field.oninput = () => { row.draft = field.value; };
+  field.onkeydown = (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault(); // it would save the group
+    addTab(row);
+  };
+  line.append(field, button("Add Tab", () => addTab(row)));
+  if (!row.problem) return line;
+  field.setAttribute("aria-invalid", true);
+  const box = el("div");
+  box.append(line, el("p", row.problem, { className: "caption", role: "alert" }));
+  return box;
+}
+
+const tabField = (row) => $("items").children[editing.rows.indexOf(row)].querySelector(".tabs input");
+
+// Adds the address in the row's field. If it is not one, says so and keeps it.
+function addTab(row) {
+  const address = webAddress(row.draft ?? "");
+  row.problem = address ? "" : "Add a web address, such as github.com.";
+  row.expanded = true;
+  if (address) {
+    row.saved.item.tabs.push(address);
+    row.draft = "";
+  }
+  drawItems();
+  tabField(row).focus();
+  return Boolean(address);
 }
 
 function drawItems() {
@@ -210,11 +249,11 @@ async function snapshotRows(id) {
 }
 
 function showEditor(group, rows) {
-  editing = { id: group.id, rows };
+  editing = { id: group.id, name: group.name, rows };
   $("editor-title").textContent = group.id ? "Edit Group" : "New Group";
   $("name").value = group.name;
   $("close-others").checked = group.close_others;
-  $("update").hidden = !group.id;
+  $("update").hidden = $("delete").hidden = !group.id;
   drawItems();
   $("detail").hidden = true;
   $("sidebar").inert = true; // choosing another group would lose the edit
@@ -229,8 +268,27 @@ function showList() {
   $("detail").hidden = false;
 }
 
-function edit(group) {
-  showEditor(group, structuredClone(group.items).map(plain));
+function edit(group, windows) {
+  showEditor(group, structuredClone(group.items).map((saved, index) => ({ ...plain(saved), window: windows[index] })));
+}
+
+// Adds a row for something that may not be open now.
+async function addWindow(kind) {
+  const current = editing;
+  let item = null;
+  if (kind === "Chrome") {
+    item = { kind, tabs: [] };
+  } else if (kind === "App") {
+    item = await run("pick_app");
+  } else {
+    const path = await run("pick_path", { file: kind === "Document" });
+    if (path) item = kind === "Document" ? { kind, app: listing.document_app, path } : { kind, folder: path };
+  }
+  if (!item || editing !== current) return; // cancelled, or the editor was closed meanwhile
+  const row = { ...plain({ item, frame: null }), expanded: true };
+  editing.rows.push(row);
+  drawItems();
+  if (item.kind === "Chrome") tabField(row).focus();
 }
 
 async function saveScreen() {
@@ -249,15 +307,34 @@ $("update").onclick = async () => {
   editing.rows = [...kept, ...rows];
   drawItems();
 };
-$("add-file").onclick = async () => {
-  const path = await run("pick_path", { file: true });
-  if (!path) return;
-  editing.rows.push(plain({ item: { kind: "Document", app: listing.document_app, path }, frame: null }));
-  drawItems();
+$("add").onchange = () => {
+  const kind = $("add").value;
+  $("add").value = "";
+  addWindow(kind);
+};
+// On Windows an arrow key picks from a closed list at once; open it so the user can choose.
+$("add").onkeydown = (event) => {
+  if (!event.key.startsWith("Arrow") || !$("add").showPicker) return;
+  event.preventDefault();
+  $("add").showPicker();
+};
+$("delete").onclick = () => {
+  $("confirm-title").textContent = `Delete “${editing.name}”?`;
+  $("confirm").returnValue = ""; // Escape would leave the last answer
+  $("confirm").showModal();
+};
+$("confirm").onclose = async () => {
+  if ($("confirm").returnValue !== "delete") return;
+  await run("delete_group", { id: editing.id });
+  showList();
+  await refresh();
 };
 $("editor").onsubmit = async (event) => {
   event.preventDefault();
   const rows = editing.rows.filter((row) => row.ticked);
+  // An address left in its field was meant to be saved too.
+  const unfinished = ({ saved: { item }, draft }) => item.kind === "Chrome" && (draft?.trim() || !item.tabs.length);
+  if (rows.some((row) => unfinished(row) && !addTab(row))) return;
   const group = {
     id: editing.id,
     name: $("name").value.trim(),
@@ -273,7 +350,7 @@ $("editor").onsubmit = async (event) => {
 };
 
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && editing) showList();
+  if (event.key === "Escape" && editing && !$("confirm").open) showList();
   if (event.key.toLowerCase() === "n" && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
     saveScreen();

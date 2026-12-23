@@ -61,7 +61,12 @@ impl Session {
         self.restored.remove(&group.id);
     }
 
-    fn known(&self, group: &str, item: &Item) -> Option<Handle> {
+    pub fn forget(&mut self, group: &str) {
+        self.open.remove(group);
+        self.restored.remove(group);
+    }
+
+    pub fn known(&self, group: &str, item: &Item) -> Option<Handle> {
         self.open.get(group)?.iter().find(|(i, _)| i == item).map(|(_, h)| *h)
     }
 
@@ -550,6 +555,23 @@ mod tests {
         let g = group("g", vec![tabs(&["mail", "x", "y"]), tabs(&["mail", "x", "z"])]);
         assert_eq!(open(&g, &mut s, &f), vec![]);
         assert_eq!(f.chrome.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_small_group_gets_its_own_window_and_leaves_the_big_one_alone() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        let big = f.add_chrome(&["mail", "b", "c", "d"]);
+        let g = group("g", vec![tabs(&["mail"])]);
+        assert_eq!(status(&g, &mut s, &f, &f), Status::Closed);
+        assert_eq!(open(&g, &mut s, &f), vec![]);
+        assert_eq!(f.chrome.borrow().len(), 2);
+        assert_eq!(status(&g, &mut s, &f, &f), Status::Open);
+        // Tabs added to the group's own window do not make it lose that window.
+        f.chrome.borrow_mut()[1].tabs.extend(["x".into(), "y".into()]);
+        assert_eq!(status(&g, &mut s, &f, &f), Status::Open);
+        let added = CloseDecision::CloseAnyway(vec!["x".into(), "y".into()]);
+        assert_eq!(close(&g, &mut s, &f, added), CloseOutcome::Closed);
+        assert_eq!(f.chrome.borrow().iter().map(|w| w.id).collect::<Vec<_>>(), [big]);
     }
 
     #[test]

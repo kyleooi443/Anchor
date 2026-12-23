@@ -1,7 +1,7 @@
 //! Command logic without Tauri, so it can be tested with fakes.
 use crate::matching::{file_path, guess_folder};
-use crate::model::{Group, Item, Saved, Store};
-use crate::platform::{Browser, ChromeWindow, Platform, Window};
+use crate::model::{Group, Item, Rect, Saved, Store};
+use crate::platform::{Browser, ChromeWindow, Platform, Window, WindowId};
 use crate::switcher::{chrome_window, close_group, open_group, statuses, CloseDecision, CloseOutcome, Failure, Handle, Session, Status};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -24,6 +24,12 @@ fn item_for(window: &Window) -> Item {
             None => Item::App { app },
         },
     }
+}
+
+/// The item for an app that may have no window yet, so its tabs or folder are still to be chosen.
+pub fn item_for_app(app: String) -> Item {
+    if app == "Google Chrome" { return Item::Chrome { tabs: vec![] }; }
+    item_for(&Window { id: WindowId(0), app, title: String::new(), document: None, frame: Rect::default(), tabs: 1 })
 }
 
 /// One window on the save screen.
@@ -77,7 +83,13 @@ fn label(item: &Item) -> String {
 pub struct Report { pub action: String, pub messages: Vec<String>, pub extra_tabs: Vec<String> }
 
 #[derive(Serialize, Debug)]
-pub struct GroupView { pub group: Group, pub status: &'static str, pub problem: Option<Report> }
+pub struct GroupView {
+    pub group: Group,
+    pub status: &'static str,
+    pub problem: Option<Report>,
+    /// The Chrome window each item uses, so it stays the group's when its tabs are edited.
+    pub windows: Vec<Option<Handle>>,
+}
 
 pub struct Core {
     pub store: Result<Store, String>,
@@ -147,6 +159,9 @@ impl Core {
         if group.items.iter().any(|s| folder_of(&s.item).is_some_and(|f| f.as_os_str().is_empty())) {
             return Err("choose a folder for each ticked item, or untick it".into());
         }
+        if group.items.iter().any(|s| matches!(&s.item, Item::Chrome { tabs } if tabs.is_empty())) {
+            return Err("add a tab to each ticked Chrome window, or untick it".into());
+        }
         if group.id.is_empty() {
             let mut n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
             while store.groups.iter().any(|g| g.id == n.to_string()) {
@@ -154,13 +169,32 @@ impl Core {
             }
             group.id = n.to_string();
         }
+        let id = group.id.clone();
+        self.write(|store| store.upsert(group))?;
+        Ok(id)
+    }
+
+    fn write(&mut self, edit: impl FnOnce(&mut Store)) -> Result<(), String> {
+        let store = self.store.as_ref()?;
         // Change a copy, so a failed write leaves memory and disk the same.
         let mut next = Store { groups: store.groups.clone(), previous: store.previous.clone() };
-        let id = group.id.clone();
-        next.upsert(group);
+        edit(&mut next);
         next.save(&self.file)?;
         self.store = Ok(next);
-        Ok(id)
+        Ok(())
+    }
+
+    /// Its open windows stay open.
+    pub fn delete(&mut self, id: &str) -> Result<(), String> {
+        self.group(id)?;
+        self.write(|store| {
+            store.groups.retain(|g| g.id != id);
+            store.previous.remove(id);
+        })?;
+        self.session.forget(id);
+        self.problems.remove(id);
+        self.remember_open();
+        Ok(())
     }
 
     fn report(&mut self, id: &str, action: &str, group: &Group, failures: Vec<Failure>, extra_tabs: Vec<String>) {
@@ -235,6 +269,8 @@ impl Core {
                 Status::Unknown => "unknown",
             },
             problem: self.problems.get(&g.id).cloned(),
+            windows: g.items.iter()
+                .map(|s| self.session.known(&g.id, &s.item).filter(|h| matches!(h, Handle::Chrome(_)))).collect(),
             group: g,
         }).collect()
     }
@@ -243,8 +279,6 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Rect;
-    use crate::platform::WindowId;
     use std::cell::RefCell;
     use std::time::Duration;
 
@@ -339,6 +373,7 @@ mod tests {
         assert!(core.save_group(group(" ", vec![tabs(&["a"])])).is_err());
         assert!(core.save_group(group("A", vec![])).is_err());
         assert!(core.save_group(group("A", vec![Item::VsCode { folder: PathBuf::new() }])).is_err());
+        assert!(core.save_group(group("A", vec![tabs(&["a"]), tabs(&[])])).is_err());
     }
 
     #[test]
@@ -357,6 +392,55 @@ mod tests {
         let id = core.store.as_ref().unwrap().groups[0].id.clone();
         core.open(&id, &fake, &fake).unwrap();
         (core, fake, id)
+    }
+
+    #[test]
+    fn a_picked_app_becomes_the_item_its_windows_would_be() {
+        assert_eq!(item_for_app("Google Chrome".into()), tabs(&[]));
+        assert_eq!(item_for_app("Code".into()), Item::VsCode { folder: PathBuf::new() });
+        assert_eq!(item_for_app("Notes".into()), Item::App { app: "Notes".into() });
+    }
+
+    #[test]
+    fn deleting_a_group_leaves_its_windows_and_the_other_groups() {
+        let (mut core, fake, id) = opened("delete.json");
+        core.save_group(group("B", vec![Item::App { app: "Notes".into() }])).unwrap();
+        let other = core.store.as_ref().unwrap().groups[1].id.clone();
+        core.open(&other, &fake, &fake).unwrap(); // fails, so it has a problem to keep
+        let mut edited = core.group(&id).unwrap();
+        edited.name = "A2".into();
+        core.save_group(edited).unwrap(); // leaves an older version
+        core.delete(&id).unwrap();
+        let view = core.view(&fake, &fake);
+        assert_eq!(view.iter().map(|g| g.group.id.clone()).collect::<Vec<_>>(), [other.clone()]);
+        assert!(view[0].problem.is_some());
+        assert_eq!(fake.0.borrow().len(), 1);
+        assert!(core.snapshot(&[], &fake.0.borrow(), &[])[0].used_by.is_empty());
+        assert!(core.delete(&id).is_err());
+        let saved = Store::load(&core.file).unwrap();
+        assert_eq!((saved.groups.len(), saved.groups[0].id.clone(), saved.previous.len()), (1, other, 0));
+        assert_eq!(std::fs::read_to_string(open_file(&core.file)).unwrap(), "[]");
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_deleted_group() {
+        let (mut core, fake, id) = opened("delete-fails.json");
+        core.file = temp("no-such-folder").join("groups.json");
+        assert!(core.delete(&id).is_err());
+        let view = core.view(&fake, &fake);
+        assert_eq!((view.len(), view[0].status), (1, "open"));
+        assert_eq!(core.snapshot(&[], &fake.0.borrow(), &[])[0].used_by, [id]);
+    }
+
+    #[test]
+    fn a_group_keeps_its_open_window_when_its_tabs_are_edited() {
+        let (mut core, fake, _) = opened("edit-tabs.json");
+        let shown = core.view(&fake, &fake).remove(0);
+        assert_eq!(shown.windows, [Some(Handle::Chrome(9))]);
+        let mut edited = shown.group;
+        edited.items[0].item = tabs(&["a", "b", "c"]);
+        core.save(edited, shown.windows).unwrap();
+        assert_eq!(core.view(&fake, &fake)[0].status, "open");
     }
 
     #[test]

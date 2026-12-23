@@ -16,9 +16,9 @@ use switcher::Handle;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(target_os = "macos")]
-use platform::mac::{app_icon, Chrome, Mac as Native};
+use platform::mac::{app_icon, bundle_name, Chrome, Mac as Native};
 #[cfg(target_os = "windows")]
-use platform::windows::{app_icon, Win as Native};
+use platform::windows::{app_icon, picked_app, Win as Native};
 
 /// The extension connection, or why it could not be started.
 #[cfg(target_os = "windows")]
@@ -175,6 +175,11 @@ async fn save_group(handle: AppHandle, group: Group, windows: Vec<Option<Handle>
 }
 
 #[tauri::command]
+async fn delete_group(handle: AppHandle, id: String) -> Result<(), String> {
+    blocking(handle, move |handle, _| change(handle, |core, _| core.delete(&id))).await?
+}
+
+#[tauri::command]
 async fn open_group(handle: AppHandle, id: String) -> Result<(), String> {
     blocking(handle, move |handle, _| change(handle, |core, app| core.open(&id, &app.platform, &app.chrome))).await?
 }
@@ -186,21 +191,27 @@ async fn close_group(handle: AppHandle, id: String, decision: String) -> Result<
     }).await?
 }
 
-/// The system's own folder or file picker. None if cancelled.
-fn pick(file: bool) -> Result<Option<String>, String> {
+enum Pick { File, Folder, App }
+
+/// The system's own folder, file or app picker. None if cancelled.
+fn pick(what: Pick) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = std::process::Command::new("osascript");
-        let what = if file { "file" } else { "folder" };
+        let what = match what { Pick::File => "file", Pick::Folder => "folder", Pick::App => "application as alias" };
         command.args(["-e", &format!("POSIX path of (choose {what})")]);
         command
     };
     #[cfg(target_os = "windows")]
     let mut command = {
         use std::os::windows::process::CommandExt;
-        let (dialog, property) = if file { ("OpenFileDialog", "FileName") } else { ("FolderBrowserDialog", "SelectedPath") };
+        let (dialog, property, options) = match what {
+            Pick::File => ("OpenFileDialog", "FileName", ""),
+            Pick::Folder => ("FolderBrowserDialog", "SelectedPath", ""),
+            Pick::App => ("OpenFileDialog", "FileName", "$d.Filter = 'Apps|*.exe'; $d.InitialDirectory = $env:ProgramFiles;"),
+        };
         let script = format!("Add-Type -AssemblyName System.Windows.Forms; \
-            [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d = New-Object System.Windows.Forms.{dialog}; \
+            [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d = New-Object System.Windows.Forms.{dialog}; {options} \
             if ($d.ShowDialog() -eq 'OK') {{ $d.{property} }}");
         let mut command = std::process::Command::new("powershell");
         command.args(["-NoProfile", "-STA", "-Command", &script]).creation_flags(0x0800_0000); // no console window
@@ -215,7 +226,20 @@ fn pick(file: bool) -> Result<Option<String>, String> {
 
 #[tauri::command]
 async fn pick_path(handle: AppHandle, file: bool) -> Result<Option<String>, String> {
-    blocking(handle, move |_, _| pick(file)).await?
+    blocking(handle, move |_, _| pick(if file { Pick::File } else { Pick::Folder })).await?
+}
+
+/// The item for an installed app the user picked. None if cancelled.
+#[tauri::command]
+async fn pick_app(handle: AppHandle) -> Result<Option<Item>, String> {
+    blocking(handle, |_, _| {
+        let Some(path) = pick(Pick::App)? else { return Ok(None) };
+        #[cfg(target_os = "macos")]
+        let name = bundle_name(&path).ok_or("this app could not be read")?;
+        #[cfg(target_os = "windows")]
+        let name = picked_app(&path)?;
+        Ok(Some(commands::item_for_app(name)))
+    }).await?
 }
 
 /// The icon of the app that shows this item, as an address for an image. None if it cannot be found.
@@ -239,7 +263,7 @@ pub fn run() {
         // Two copies would fight over Chrome and the groups file.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, open_group, close_group, pick_path, open_settings, item_icon])
+        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, delete_group, open_group, close_group, pick_path, pick_app, open_settings, item_icon])
         .setup(|app| {
             let dir = chrome::data_dir();
             app.manage(App {

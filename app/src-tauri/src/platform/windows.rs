@@ -93,7 +93,7 @@ fn encode(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-pub use win32::{app_icon, Win};
+pub use win32::{app_icon, picked_app, Win};
 
 #[cfg(windows)]
 mod win32 {
@@ -209,6 +209,23 @@ mod win32 {
             .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
+    fn remember(known: &HashMap<String, String>) -> Result<(), String> {
+        let text = serde_json::to_string(known).map_err(|e| e.to_string())?;
+        std::fs::write(known_file(), text).map_err(|e| e.to_string())
+    }
+
+    /// The name of an exe the user picked. Its path is kept, so it can be opened before it was ever seen running.
+    pub fn picked_app(exe: &str) -> Result<String, String> {
+        if !exe.to_ascii_lowercase().ends_with(".exe") {
+            return Err("choose an app: a file whose name ends in .exe".into());
+        }
+        let app = app_name(exe);
+        let mut seen = known();
+        seen.insert(app.clone(), exe.into());
+        remember(&seen)?;
+        Ok(app)
+    }
+
     fn vscode_exe(known: &HashMap<String, String>) -> Option<String> {
         [("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"), ("ProgramFiles", r"Microsoft VS Code\Code.exe")]
             .iter()
@@ -275,7 +292,7 @@ mod win32 {
             }
             if changed {
                 // Losing this only costs reopening an app by name.
-                let _ = serde_json::to_string(&seen).map(|t| std::fs::write(known_file(), t));
+                let _ = remember(&seen);
             }
             Ok(out)
         }

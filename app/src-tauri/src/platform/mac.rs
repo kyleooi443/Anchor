@@ -11,7 +11,7 @@ use core_foundation::string::CFString;
 use core_graphics::geometry::{CGPoint, CGSize};
 use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll};
 use objc2::AnyThread;
-use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSBundle, NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
     NSGraphicsContext, NSRunningApplication, NSWorkspace};
 use std::collections::HashSet;
@@ -32,7 +32,8 @@ fn command(item: &Item) -> Result<(String, Vec<String>), String> {
     let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
     Ok(match item {
         Item::VsCode { folder } => (vscode_cli(), vec!["-n".into(), text(folder)]),
-        Item::App { app } => ("open".into(), vec!["-a".into(), app.clone()]),
+        Item::App { app } => ("open".into(), vec!["-a".into(),
+            if by_name(app).is_some() { app.clone() } else { installed(app).unwrap_or_else(|| app.clone()) }]),
         Item::Document { app, path } => ("open".into(), vec!["-a".into(), app.clone(), text(path)]),
         Item::Terminal { folder } => ("open".into(), vec!["-a".into(), "Terminal".into(), text(folder)]),
         Item::FileManager { folder } => ("open".into(), vec![text(folder)]),
@@ -86,17 +87,43 @@ fn vscode_cli() -> String {
     if std::path::Path::new(&mine).exists() { mine } else { format!("/{cli}") }
 }
 
-/// The bundle of a running app, or of an installed one found by name as `open -a` does.
+/// The name an app has while it runs, read from its bundle.
+pub fn bundle_name(path: &str) -> Option<String> {
+    let bundle = NSBundle::bundleWithPath(&NSString::from_str(path))?;
+    ["CFBundleDisplayName", "CFBundleName"].iter()
+        .find_map(|key| {
+            let name = bundle.objectForInfoDictionaryKey(&NSString::from_str(key))?.downcast::<NSString>().ok()?;
+            Some(name.to_string()).filter(|n| !n.is_empty())
+        })
+        .or_else(|| Some(std::path::Path::new(path).file_stem()?.to_string_lossy().into_owned()))
+}
+
+/// Finds an installed app as `open -a` does.
+fn by_name(name: &str) -> Option<objc2::rc::Retained<NSString>> {
+    if name.contains('/') { return None; } // it would be taken as a path
+    #[allow(deprecated)] // the replacement wants a bundle id, and groups save names
+    NSWorkspace::sharedWorkspace().fullPathForApplication(&NSString::from_str(name))
+}
+
+/// The bundle of an app that `by_name` misses because its file has another name, such as VoiceMemos.app.
+fn installed(name: &str) -> Option<String> {
+    let mine = format!("{}/Applications", std::env::var("HOME").unwrap_or_default());
+    ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", &mine].iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok()).flatten().flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e == "app"))
+        .map(|path| path.to_string_lossy().into_owned())
+        .find(|path| bundle_name(path).as_deref() == Some(name))
+}
+
+/// The bundle of a running app, or of an installed one.
 fn app_path(app: &str) -> Option<objc2::rc::Retained<NSString>> {
     // VS Code calls itself Code only while it runs.
     let name = if app == "Code" { "Visual Studio Code" } else { app };
     regular_apps().into_iter().find(|(running, ..)| running == app)
         .and_then(|(_, _, running)| running.bundleURL()?.path())
-        .or_else(|| {
-            if name.contains('/') { return None; } // it would be taken as a path
-            #[allow(deprecated)] // the replacement wants a bundle id, and groups save names
-            NSWorkspace::sharedWorkspace().fullPathForApplication(&NSString::from_str(name))
-        })
+        .or_else(|| by_name(name))
+        .or_else(|| installed(name).map(|path| NSString::from_str(&path)))
 }
 
 /// The app's icon as a PNG.
@@ -557,6 +584,22 @@ mod tests {
     fn a_script_that_hangs_is_stopped() {
         let hang = "function run() { delay(30); }";
         assert!(chrome_script(hang, &[], Duration::from_millis(300)).unwrap_err().contains("in time"));
+    }
+
+    #[test]
+    fn a_picked_app_is_named_as_it_is_while_it_runs() {
+        for (app, _, running) in regular_apps() {
+            let Some(path) = running.bundleURL().and_then(|url| url.path()) else { continue };
+            assert_eq!(bundle_name(&path.to_string()), Some(app));
+        }
+        assert_eq!(bundle_name("/etc/hosts"), None);
+    }
+
+    #[test]
+    fn an_app_whose_file_has_another_name_is_found() {
+        assert_eq!(installed("Voice Memos").as_deref(), Some("/System/Applications/VoiceMemos.app"));
+        assert_eq!(installed("No Such App"), None);
+        assert_eq!(installed("../../etc"), None);
     }
 
     #[test]

@@ -34,14 +34,32 @@
         <p class="caption">Select what belongs to this group. Closing the group closes these windows. Windows on other desktops or in full screen are not listed.</p>
         <ul id="items" class="card"></ul>
         <p>
-          <button type="button" id="add-file">Add Document…</button>
+          <select id="add" aria-label="Add Window">
+            <option value="">Add Window…</option>
+            <option value="Chrome">Chrome Window</option>
+            <option value="App">App…</option>
+            <option value="FileManager">Folder…</option>
+            <option value="VsCode">Visual Studio Code Project…</option>
+            <option value="Terminal">Terminal…</option>
+            <option value="Document">Document…</option>
+          </select>
           <button type="button" id="update">Update from Current Windows</button>
         </p>
         <footer>
+          <button type="button" id="delete">Delete Group…</button>
           <button type="button" id="cancel">Cancel</button>
           <button type="submit" id="save" class="primary">Save</button>
         </footer>
       </form>
     </main>
+
+    <dialog id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+      <h1 id="confirm-title"></h1>
+      <p id="confirm-text">Its open windows stay open. You can’t undo this.</p>
+      <form method="dialog">
+        <button autofocus>Cancel</button>
+        <button value="delete">Delete</button>
+      </form>
+    </dialog>
   </body>
 </html>

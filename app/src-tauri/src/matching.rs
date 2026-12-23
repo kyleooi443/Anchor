@@ -146,10 +146,12 @@ pub fn compare_tabs(saved: &[String], open: &[String]) -> TabDiff {
     diff
 }
 
-/// The window with the most of the saved tabs; it must have more than half of them.
+/// The window with the most of the saved tabs; it must have more than half of them. They must also be
+/// more than half of its own: a window with mostly other tabs is the user's, not the group's.
 pub fn find_chrome(tabs: &[String], windows: &[ChromeWindow]) -> Match<i64> {
     let scored: Vec<(usize, i64)> = windows.iter()
         .filter(|w| !w.incognito)
+        .filter(|w| w.tabs.iter().filter(|o| tabs.iter().any(|t| page(o) == page(t))).count() * 2 > w.tabs.len())
         .map(|w| (tabs.iter().filter(|t| w.tabs.iter().any(|o| page(o) == page(t))).count(), w.id))
         .filter(|(shared, _)| shared * 2 > tabs.len())
         .collect();
@@ -266,6 +268,16 @@ mod tests {
     fn chrome_under_half_is_missing() {
         let w = [chrome(7, &["a"], false)];
         assert_eq!(find_chrome(&strings(&["a", "b", "c"]), &w), Match::Missing);
+    }
+
+    #[test]
+    fn a_window_with_mostly_other_tabs_is_missing() {
+        let big = chrome(7, &["mail", "b", "c", "d"], false);
+        assert_eq!(find_chrome(&strings(&["mail"]), std::slice::from_ref(&big)), Match::Missing);
+        assert_eq!(find_chrome(&strings(&["mail"]), &[big, chrome(8, &["mail"], false)]), Match::One(8));
+        // Half is not more than half, and one page saved twice still counts once in the window.
+        assert_eq!(find_chrome(&strings(&["a"]), &[chrome(7, &["a", "b"], false)]), Match::Missing);
+        assert_eq!(find_chrome(&strings(&["a", "a"]), &[chrome(7, &["a", "b", "c"], false)]), Match::Missing);
     }
 
     #[test]
