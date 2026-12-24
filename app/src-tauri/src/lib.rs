@@ -90,12 +90,15 @@ fn setup_steps(app: &App) -> Vec<Step> {
 #[cfg(target_os = "windows")]
 fn setup_steps(app: &App) -> Vec<Step> {
     let Err(e) = app.chrome.windows() else { return vec![] };
+    // The installer puts the extension next to the app. A copy run from source uses the one in the repository.
+    let folder = std::env::current_exe().ok()
+        .and_then(|exe| Some(exe.parent()?.join("extension")))
+        .filter(|folder| folder.is_dir())
+        .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), r"\..\..\extension").into());
     vec![Step {
         title: "Connect Google Chrome",
         detail: format!("Open chrome://extensions, turn on Developer mode, choose Load unpacked and pick {}. \
-            It connects within 30 seconds ({e}).",
-            // The path is only true on the computer that built the app.
-            if cfg!(debug_assertions) { concat!(env!("CARGO_MANIFEST_DIR"), "/../../extension") } else { "the extension folder" }),
+            It connects within 30 seconds ({e}).", folder.display()),
         settings: None,
     }]
 }

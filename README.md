@@ -11,7 +11,7 @@ A group can hold:
 - Terminal and Finder folders
 - documents and most other apps
 
-**Mac works. Windows is written but untested**, so if you try it there, please [tell me what breaks](https://github.com/kyleooi443/Anchor/issues).
+**Anchor works on Mac. The Windows version is still being worked on**: the code is there, but it isn't ready for everyday use. If you try it, please [tell me what breaks](https://github.com/kyleooi443/Anchor/issues).
 
 ## Install
 
@@ -34,7 +34,7 @@ open src-tauri/target/debug/bundle/macos/Anchor.app
 
 Anchor then asks for permission to move windows and use Chrome. If you rebuild it, remove Anchor from that permission list and add it again.
 
-**Windows**
+**Windows (in progress)**
 
 ```bash
 npm run tauri dev
