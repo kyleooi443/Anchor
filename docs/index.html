@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anchor: save your open windows as a group</title>
+<meta name="description" content="Anchor saves the windows you have open as a group, so you can close them together and open them again later. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Anchor: your whole setup, back in place">
+<meta property="og:description" content="Save the windows you have open as a group. Close them together, and open them again later. Free and open source.">
+<meta property="og:url" content="https://kyleooi443.github.io/Anchor/">
+<meta property="og:image" content="https://kyleooi443.github.io/Anchor/img/share.jpg">
+<meta property="og:image:alt" content="The headline Your whole setup, back in place, above a fan of five windows">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f7f8fa">
+<link rel="icon" type="image/png" href="img/favicon.png">
+<script>document.documentElement.classList.add('js')</script>
+<style>
+:root {
+  --bg: #f7f8fa; --text: #1b1b1f; --soft: #55575f; --quiet: #e7e9ee;
+  --open: #0068d6;   /* means one thing: this group is open */
+  --s: 1.25rem; --m: 3rem; --l: clamp(4.5rem, 8vw, 6rem);
+  --spring: cubic-bezier(.2, 1.25, .4, 1);
+}
+*, ::before, ::after { box-sizing: border-box; }
+* { margin: 0; }
+html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--bg); color: var(--text); font-size: 1rem; line-height: 1.47;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+img { display: block; max-width: 100%; height: auto; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+.wrap { width: min(66rem, 100% - 2 * var(--s)); margin-inline: auto; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: absolute; left: var(--s); top: -5rem; z-index: 30; padding: .75rem 1.25rem; border-radius: 99rem; background: var(--text); color: #fff; }
+.skip:focus { top: .75rem; }
+
+/* Top bar */
+.top { position: absolute; inset: .75rem 0 auto; z-index: 20; }
+.js .top { position: fixed; }
+.bar {
+  display: flex; align-items: center; justify-content: space-between; min-height: 3.5rem;
+  border-radius: 1.25rem; transition: background .25s, box-shadow .25s, padding .25s;
+}
+.scrolled .bar {
+  padding-inline: .75rem; background: rgb(247 248 250 / .88);
+  -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
+  box-shadow: 0 0 0 1px rgb(27 27 31 / .06), 0 8px 24px rgb(27 27 31 / .08);
+}
+.logo { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; font-weight: 650; text-decoration: none; }
+.links { display: flex; gap: .25rem; }
+.links a, .menu nav a { display: flex; align-items: center; min-height: 2.75rem; padding-inline: .875rem; border-radius: .75rem; text-decoration: none; }
+.links a:hover, .menu nav a:hover { background: rgb(27 27 31 / .06); }
+.menu { display: none; position: relative; }
+.menu summary { display: flex; align-items: center; min-height: 2.75rem; padding-inline: .875rem; border-radius: .75rem; list-style: none; cursor: pointer; }
+.menu summary::-webkit-details-marker { display: none; }
+.menu nav { position: absolute; right: 0; top: 3.25rem; width: 12.5rem; padding: .375rem; border-radius: 1.125rem; background: #fff; box-shadow: 0 0 0 1px rgb(27 27 31 / .06), 0 16px 40px rgb(27 27 31 / .16); }
+@media (max-width: 40rem) { .links { display: none; } .menu { display: block; } }
+
+/* First screen */
+.hero {
+  position: relative; isolation: isolate; overflow-x: clip; min-height: 100vh; min-height: 100svh;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 5.5rem var(--s) var(--m); text-align: center;
+}
+.glow { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); translate: calc(var(--mx, 0) * -10px) calc(var(--my, 0) * -10px);
+  background:
+    radial-gradient(min(38rem, 60vw) 30rem at 22% 40%, rgb(64 140 255 / .11), transparent 70%),
+    radial-gradient(min(34rem, 60vw) 28rem at 80% 30%, rgb(110 120 255 / .08), transparent 70%),
+    radial-gradient(min(44rem, 80vw) 22rem at 52% 72%, rgb(70 190 230 / .09), transparent 70%);
+}
+h1 { font-size: clamp(1.75rem, min(9vw, 11.5svh), 5.5rem); font-weight: 700; line-height: 1.08; letter-spacing: -.042em; }
+h1 .line { display: block; white-space: nowrap; }
+.win {
+  display: inline-block; position: relative; padding: .17em .07em .07em; margin-inline: .022em;
+  line-height: .98; letter-spacing: 0; border-radius: .13em; background: #fff;
+  box-shadow: 0 0 0 1px rgb(27 27 31 / .08), 0 .04em .1em rgb(27 27 31 / .08), 0 .14em .34em rgb(27 27 31 / .1);
+}
+.win::before { content: ""; position: absolute; left: .085em; top: .08em; width: .085em; height: .085em; border-radius: 50%; background: var(--open); }
+.lead { max-width: 37em; margin-top: var(--s); font-size: clamp(1rem, 1.6vw, 1.1875rem); color: var(--soft); text-wrap: balance; }
+.buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin-top: var(--s); }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 3.125rem; padding: .625rem 1.5rem;
+  border-radius: 99rem; font-weight: 600; text-decoration: none; transition: scale .25s var(--spring), background .2s;
+}
+.btn:active { scale: .96; }
+.main { background: var(--text); color: #fff; }
+.main:hover { background: #34343b; }
+.glass { background: rgb(255 255 255 / .6); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: inset 0 0 0 1px rgb(27 27 31 / .1); }
+.glass:hover { background: rgb(255 255 255 / .9); }
+
+.fan {
+  --w: clamp(8rem, min(24vw, 26svh), 15rem); --step: calc(var(--w) * .74);
+  display: grid; justify-items: center; margin-top: var(--m); padding: 0 0 calc(var(--w) * .16);
+  list-style: none; translate: calc(var(--mx, 0) * 8px) calc(var(--my, 0) * 6px);
+}
+.fan li {
+  grid-area: 1 / 1; width: var(--w); aspect-ratio: 3 / 4; z-index: calc(3 - var(--a));
+  border: 4px solid #fff; border-radius: 1.125rem; overflow: hidden; background: #fff;
+  box-shadow: 0 2px 6px rgb(27 27 31 / .08), 0 18px 44px rgb(27 27 31 / .16);
+  transform: translate(calc(var(--i) * var(--step)), calc(var(--a) * var(--a) * var(--w) * .055)) rotate(calc(var(--i) * 6deg)) scale(calc(1 - var(--a) * .06));
+}
+.fan img { width: 100%; height: 100%; object-fit: cover; border-radius: .875rem; }
+@media (max-width: 40rem) { .fan { --w: min(41vw, 28svh, 13rem); --step: calc(var(--w) * .4); } }
+
+/* Sections */
+section { padding-block: var(--l); }
+h2 { font-size: clamp(2rem, 5.4vw, 3.25rem); font-weight: 700; line-height: 1.07; letter-spacing: -.036em; text-wrap: balance; }
+h3 { font-size: 1.25rem; font-weight: 650; line-height: 1.3; letter-spacing: -.01em; }
+.intro { max-width: 37em; margin-top: var(--s); font-size: clamp(1rem, 1.6vw, 1.1875rem); color: var(--soft); text-wrap: pretty; }
+.steps { display: grid; grid-template-columns: 1fr 1fr; gap: var(--m); margin-top: var(--m); padding: 0; list-style: none; }
+.steps img { width: 100%; border-radius: .875rem; box-shadow: 0 0 0 1px rgb(27 27 31 / .08), 0 12px 32px rgb(27 27 31 / .1); }
+.steps h3 { margin-top: var(--s); }
+.steps p, .todo p { max-width: 30em; margin-top: .25rem; color: var(--soft); }
+@media (max-width: 40rem) { .steps { grid-template-columns: 1fr; } }
+
+.start { background: #fff; }
+.under { position: relative; white-space: nowrap; }
+.under svg { position: absolute; left: -2%; bottom: -.16em; width: 104%; height: .2em; overflow: visible; }
+.todo { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--m); margin-block: var(--m); padding: 0; list-style: none; counter-reset: n; }
+.todo li { counter-increment: n; }
+.todo li::before { content: counter(n); display: block; margin-bottom: .5rem; font-size: 2rem; font-weight: 700; line-height: 1; letter-spacing: -.03em; }
+@media (max-width: 48rem) {
+  .todo { grid-template-columns: 1fr; gap: var(--s); }
+  .todo li { display: grid; grid-template-columns: 2.25rem 1fr; }
+  .todo li::before { grid-row: span 2; font-size: 1.5rem; }
+}
+
+.faq { max-width: 46rem; margin-top: var(--m); }
+.faq details { border-top: 1px solid var(--quiet); }
+.faq details:last-child { border-bottom: 1px solid var(--quiet); }
+.faq summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s); min-height: 4rem; font-size: 1.125rem; font-weight: 600; list-style: none; cursor: pointer; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::after { content: ""; flex: none; width: .6rem; height: .6rem; margin-right: .25rem; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: 45deg; transition: rotate .25s; }
+.faq [open] summary::after { rotate: 225deg; }
+.faq p { max-width: 37em; padding-bottom: var(--s); color: var(--soft); }
+footer { padding-block: var(--s) var(--m); color: var(--soft); }
+footer a { display: inline-block; padding-block: .7rem; }
+
+/* Opening, under 3 seconds. Plain CSS, so it runs without scripts. */
+@media (prefers-reduced-motion: no-preference) {
+  h1 { animation: focus .7s ease-out both; }
+  .win { animation: gather .95s .55s var(--spring) both; }
+  .win:nth-child(2n) { animation-delay: .62s; }
+  .win:nth-child(3n) { animation-delay: .7s; }
+  .win::before { animation: light .3s 1.5s both; }
+  .lead { animation: rise .6s 1.25s ease-out both; }
+  .buttons { animation: rise .6s 1.4s ease-out both; }
+  .fan li { animation: open 1.05s 1.6s var(--spring) both; }
+  .js .up { translate: 0 16px; transition: translate .7s cubic-bezier(.2, .8, .3, 1); }
+  .js .up.in { translate: 0 0; }
+}
+@keyframes focus { from { opacity: 0; filter: blur(14px); } }
+@keyframes gather { from { transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
+@keyframes light { from { background: #b9bcc6; } }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes open { from { opacity: 0; transform: translateY(2.5rem) scale(.86); } }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, ::before, ::after { transition: none !important; }
+  .btn:active { scale: 1; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap bar">
+    <a class="logo" href="#top"><img src="img/icon.webp" alt="" width="32" height="32">Anchor</a>
+    <nav class="links" aria-label="Main">
+      <a href="#how">How it works</a><a href="#start">Get started</a><a href="#questions">Questions</a>
+    </nav>
+    <details class="menu">
+      <summary>Menu</summary>
+      <nav aria-label="Menu"><a href="#how">How it works</a><a href="#start">Get started</a><a href="#questions">Questions</a></nav>
+    </details>
+  </div>
+</header>
+
+<main id="main">
+<div class="hero" id="top">
+  <div class="glow"></div>
+  <h1>
+    <span class="sr">Your whole setup, back in place.</span>
+    <span aria-hidden="true">
+      <span class="line">Your whole <span class="win" style="--x:-2.6em;--y:.9em;--r:-14deg">s</span><span class="win" style="--x:-.7em;--y:-.8em;--r:9deg">e</span><span class="win" style="--x:.5em;--y:1.7em;--r:-8deg">t</span><span class="win" style="--x:.9em;--y:-.6em;--r:16deg">u</span><span class="win" style="--x:.6em;--y:1.1em;--r:-11deg">p</span>,</span>
+      <span class="line">back in place.</span>
+    </span>
+  </h1>
+  <p class="lead">Anchor saves the windows you have open as a group, so you can close them together and open them again later.</p>
+  <div class="buttons">
+    <a class="btn main" href="https://github.com/kyleooi443/Anchor">Get Anchor on GitHub</a>
+    <a class="btn glass" href="#how">See how it works</a>
+  </div>
+  <ul class="fan" aria-label="Windows from three sample groups">
+    <li style="--i:-2;--a:2"><img src="img/poster.webp" width="720" height="960" alt="A film night poster, from a sample Design group"></li>
+    <li style="--i:-1;--a:1"><img src="img/code.webp" width="720" height="960" alt="A small recipe project open in VS Code, from a sample Coding group"></li>
+    <li style="--i:0;--a:0"><img src="img/anchor.webp" width="720" height="960" alt="Anchor's window, listing seven sample groups and what the Design group holds"></li>
+    <li style="--i:1;--a:1"><img src="img/class.webp" width="720" height="960" alt="A biology lesson about the cell, from a sample Online class group"></li>
+    <li style="--i:2;--a:2"><img src="img/type.webp" width="720" height="960" alt="A page of poster colours and type, from a sample Design group"></li>
+  </ul>
+</div>
+
+<section id="how">
+  <div class="wrap">
+    <h2 class="up">One group, start to finish</h2>
+    <p class="intro up">Here is a sample group called Coding: a project, its folder and its read-me file.</p>
+    <ol class="steps">
+      <li class="up">
+        <picture><source media="(max-width: 40rem)" srcset="img/step-1-phone.webp" width="488" height="333"><img src="img/step-1.webp" width="720" height="492" loading="lazy" alt="The recipe project open in VS Code"></picture>
+        <h3>Open what you need</h3>
+        <p>Set up your windows the way you like to work.</p>
+      </li>
+      <li class="up">
+        <picture><source media="(max-width: 40rem)" srcset="img/step-2-phone.webp" width="600" height="390"><img src="img/step-2.webp" width="820" height="560" loading="lazy" alt="Anchor's form for the Coding group, with its name and three ticked windows"></picture>
+        <h3>Save them as a group</h3>
+        <p>Choose Save Current Windows… from the anchor in the menu bar, name the group Coding, and edit it any time.</p>
+      </li>
+      <li class="up">
+        <picture><source media="(max-width: 40rem)" srcset="img/step-3-phone.webp" width="600" height="390"><img src="img/step-3.webp" width="820" height="560" loading="lazy" alt="The Coding group marked Open, with the pointer on the Close button"></picture>
+        <h3>Close it when you’re done</h3>
+        <p>Press Close, and the three windows close together.</p>
+      </li>
+      <li class="up">
+        <picture><source media="(max-width: 40rem)" srcset="img/step-4-phone.webp" width="600" height="390"><img src="img/step-4.webp" width="820" height="560" loading="lazy" alt="The Coding group marked Closed, with the pointer on the Open button"></picture>
+        <h3>Open it again</h3>
+        <p>Press Open next time, and the same three windows come back.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section id="start" class="start">
+  <div class="wrap">
+    <h2 class="up">It’s <span class="under">free<svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M1 6.5C18 3 34 2.4 52 4.2S84 7 99 3" fill="none" stroke="#f2a71b" stroke-width="3.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg></span>, and you build it yourself</h2>
+    <p class="intro up">There’s no download yet. You’ll need to be comfortable pasting a few commands into Terminal.</p>
+    <ol class="todo">
+      <li class="up"><h3>Get the tools</h3><p>Install Rust, Node and Google Chrome if you don’t have them.</p></li>
+      <li class="up"><h3>Build Anchor</h3><p>Copy the commands from the GitHub page. They fetch the code and build the app.</p></li>
+      <li class="up"><h3>Allow it, then save a group</h3><p>Your Mac asks if Anchor may move windows and use Chrome. After that, save your first group.</p></li>
+    </ol>
+    <a class="btn main" href="https://github.com/kyleooi443/Anchor#install">Open the install steps</a>
+  </div>
+</section>
+
+<section id="questions">
+  <div class="wrap">
+    <h2 class="up">Questions</h2>
+    <div class="faq">
+      <details><summary>How long does switching groups take?</summary><p>Usually about 5 seconds. In 20 test switches on one Mac, closing one group and opening another took between 3.2 and 8.1 seconds. Yours may differ.</p></details>
+      <details><summary>What does it cost?</summary><p>Nothing. Anchor is open source under the MIT license, so you can use it, change it and share it.</p></details>
+      <details><summary>Does it work on my computer?</summary><p>It works on the Mac it was built on, which runs macOS 27. A Windows version is written, but nobody has tested it yet.</p></details>
+      <details><summary>What can a group hold?</summary><p>Chrome windows with their tabs, VS Code projects, Terminal and Finder folders, documents, and most other apps.</p></details>
+      <details><summary>What can’t it do?</summary><p>It reopens windows, not unsaved work, so save first. It saves tabs from Chrome only. It also can’t see full-screen windows or windows on another desktop.</p></details>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap">Anchor is open source under the <a href="https://github.com/kyleooi443/Anchor/blob/main/LICENSE">MIT license</a>.</div></footer>
+
+<script>
+const root = document.documentElement;
+const onScroll = () => root.classList.toggle('scrolled', scrollY > 32);
+addEventListener('scroll', onScroll, { passive: true });
+onScroll();
+
+const menu = document.querySelector('.menu');
+const closeMenu = () => { menu.open = false; };
+menu.querySelectorAll('a').forEach(a => a.addEventListener('click', closeMenu));
+document.addEventListener('click', e => { if (!menu.contains(e.target)) closeMenu(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && menu.open) { closeMenu(); menu.querySelector('summary').focus(); }
+});
+
+const seen = new IntersectionObserver(items => items.forEach(i => {
+  if (i.isIntersecting) { i.target.classList.add('in'); seen.unobserve(i.target); }
+}), { rootMargin: '0px 0px -8% 0px' });
+document.querySelectorAll('.up').forEach(el => seen.observe(el));
+
+if (matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches) {
+  const hero = document.querySelector('.hero');
+  let x = 0, y = 0, tx = 0, ty = 0, frame = 0;
+  const step = () => {
+    x += (tx - x) * .08; y += (ty - y) * .08;
+    hero.style.setProperty('--mx', x.toFixed(3)); hero.style.setProperty('--my', y.toFixed(3));
+    frame = Math.abs(tx - x) + Math.abs(ty - y) > .004 ? requestAnimationFrame(step) : 0;
+  };
+  hero.addEventListener('pointermove', e => {
+    tx = e.clientX / innerWidth * 2 - 1; ty = e.clientY / innerHeight * 2 - 1;
+    frame ||= requestAnimationFrame(step);
+  });
+}
+</script>
+</body>
+</html>
