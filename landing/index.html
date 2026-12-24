@@ -32,6 +32,7 @@ body {
 }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; }
+a, button, summary { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 :focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
 .wrap { width: min(66rem, 100% - 2 * var(--s)); margin-inline: auto; }
 .skip { position: absolute; left: var(--s); top: -5rem; z-index: 30; padding: .75rem 1.25rem; border-radius: 99rem; background: var(--text); color: #fff; }
@@ -49,7 +50,7 @@ a { color: inherit; }
 .logo { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; font-weight: 650; text-decoration: none; }
 .links { display: flex; gap: .25rem; }
 .links a, .menu nav a { display: flex; align-items: center; min-height: 2.75rem; padding-inline: .875rem; border-radius: .75rem; text-decoration: none; }
-.links a:hover, .menu nav a:hover { background: rgb(27 27 31 / .06); }
+@media (hover: hover) { .links a:hover, .menu nav a:hover { background: rgb(27 27 31 / .06); } }
 .menu { display: none; position: relative; }
 .menu summary { display: flex; align-items: center; min-height: 2.75rem; padding-inline: .875rem; border-radius: .75rem; list-style: none; cursor: pointer; }
 .menu summary::-webkit-details-marker { display: none; }
@@ -66,9 +67,7 @@ h3 { font-size: 1.25rem; font-weight: 650; line-height: 1.3; letter-spacing: -.0
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 3.125rem; padding: .625rem 1.5rem; border-radius: 99rem; font-weight: 600; text-decoration: none; transition: scale .25s var(--spring), background .2s; }
 .btn:active { scale: .96; }
 .main { background: linear-gradient(#34343b, #1b1b1f); color: #fff; box-shadow: inset 0 1px rgb(255 255 255 / .18), 0 8px 20px rgb(27 27 31 / .2); }
-.main:hover { background: linear-gradient(#43434b, #26262b); }
-.glass { background: rgb(255 255 255 / .65); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: inset 0 0 0 1px #fff, 0 0 0 1px rgb(27 27 31 / .08), 0 8px 20px rgb(27 27 31 / .06); }
-.glass:hover { background: #fff; }
+@media (hover: hover) { .main:hover { background: linear-gradient(#43434b, #26262b); } }
 
 /* A folder is drawn at 460 by 420 and scaled by --k. .on opens it. */
 .f {
@@ -164,9 +163,9 @@ footer a { display: inline-block; padding-block: .7rem; }
 .stage .f { transform: scale(var(--k)); transform-origin: 0 0; --k: inherit; }
 .stage .act { pointer-events: auto; }
 .pick { display: flex; gap: .125rem; margin-top: 1.75rem; padding: .1875rem; border-radius: 99px; background: rgb(110 122 150 / .13); }
-.pick[hidden] { display: none; }
+html:not(.js) .pick { display: none; }
 .pick button { min-width: 5rem; height: 2.75rem; padding: 0 1.125rem; border: 0; border-radius: 99px; background: none; color: #50535f; font: inherit; font-size: .9375rem; font-weight: 600; cursor: pointer; transition: background .25s, color .25s, box-shadow .25s; }
-.pick button:hover { color: var(--text); }
+@media (hover: hover) { .pick button:hover { color: var(--text); } }
 .pick [aria-pressed="true"] { background: #fff; color: var(--text); box-shadow: 0 0 0 .5px rgb(20 28 50 / .08), 0 2px 6px rgb(20 30 60 / .13); }
 h1 { display: grid; margin-top: clamp(1.25rem, 3.2svh, 2.25rem); font-size: clamp(2.375rem, min(10.4vw, 8.6svh), 5rem); font-weight: 700; line-height: 1.04; letter-spacing: -.036em; }
 h1 > * { grid-area: 1 / 1; transition: opacity .35s .28s, filter .45s .28s, transform .6s .28s var(--ease); }
@@ -216,6 +215,17 @@ h1 .off { opacity: 0; filter: blur(10px); transform: scale(.97); transition-dela
   .hero { --k: .47; --u: .68rem; --uy: .4rem; padding-top: 10rem; padding-bottom: 2.5rem; } .hero .buttons { gap: .625rem; margin-top: 1.375rem; }
   .a1 { --x: -35; --y: -14; } .a3 { --x: 41; --y: -3; } .a4 { --x: -42; --y: 7; } .a6 { --x: 40; --y: 18; } .a5 { --x: -12; --y: -21; } .a2 { --x: 19; --y: -21; }
   .a8 { --x: -53; --y: 27; --size: 8; } .a9 { --x: 53; --y: -19; }
+  /* Phones stutter on live blurs, and Safari flickers on glass that tilts. So: plain shadows, softened cards, and a headline that only fades. */
+  .win img:first-child { display: none; }
+  .win:not(.a8, .a9)::before { content: ""; position: absolute; inset: 30% -12% -28%; background: radial-gradient(closest-side, rgb(40 60 120 / .3), transparent); }
+  .blur { display: none; } .p { filter: blur(9px); }
+  h1 .off { filter: none; transform: none; transition: opacity .16s .1s; }
+  .hero { justify-content: flex-start; }   /* centred, it would move while the page is still arriving */
+  .tag b { font-size: 38px; } .tag small { font-size: 27px; } .act { min-width: 150px; height: 76px; font-size: 31px; }
+  /* Switching groups: the folder changes in place, the old icons fade where they are, then the new ones come out. */
+  .swap li, .swap li *, .swap li ::before, .swap li ::after { transition: none !important; }
+  .quick .set:not(.out) .win { transition: opacity .16s, transform 0s .16s; }
+  .quick .out .win { transition-delay: calc(.05s + var(--late, 0s)); }
 }
 
 /* Save, close, open */
@@ -287,12 +297,11 @@ h2 { font-size: clamp(2rem, 4.6vw, 3rem); line-height: 1.08; letter-spacing: -.0
         <div class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span><svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
           <div class="tag"><span><b>Home</b><small>Closed</small></span><button class="act" type="button" aria-label="Open Home">Open</button></div></div></div></li></ul>
   </div>
-  <div class="pick" role="group" aria-label="Sample group" hidden><button type="button" aria-pressed="false">Work</button><button type="button" aria-pressed="true">Trip</button><button type="button" aria-pressed="false">Home</button></div>
+  <div class="pick" role="group" aria-label="Sample group"><button type="button" aria-pressed="false">Work</button><button type="button" aria-pressed="true">Trip</button><button type="button" aria-pressed="false">Home</button></div>
   <h1><span class="full"><span>Close everything.</span> <span>Keep your place.</span></span><span class="clear off" aria-hidden="true"><span>Open it again.</span> <span>Right where it was.</span></span></h1>
   <p class="lead">Anchor saves the windows you have open as a group. Close them together, and bring them back when you need them.</p>
   <div class="buttons">
-    <a class="btn main" href="https://github.com/kyleooi443/Anchor">Get Anchor on GitHub</a>
-    <a class="btn glass" href="#how">See how it works</a>
+    <a class="btn main" href="#how">See how it works</a>
   </div>
 </div>
 
@@ -367,7 +376,9 @@ const aim = () => {
   document.querySelectorAll('.win').forEach(w => w.style.setProperty('--dy', `${y - top - w.offsetTop - w.offsetHeight * .13}px`));
 };
 const show = (i, open) => {
+  const other = picks[i].getAttribute('aria-pressed') === 'false';
   root.classList.add('touched');
+  hero.classList.toggle('quick', other); stage.classList.toggle('swap', other);
   spots.forEach((spot, j) => {
     const on = open && j === i, f = spot.firstElementChild, act = f.querySelector('.act'), name = f.querySelector('b').textContent;
     spot.setAttribute('style', `--p:${(j - i + 4) % 3 - 1}`);
@@ -379,10 +390,10 @@ const show = (i, open) => {
     picks[j].setAttribute('aria-pressed', j === i);
   });
   lines.forEach((line, k) => { line.classList.toggle('off', open === !!k); line.setAttribute('aria-hidden', open === !!k); });
+  stage.getBoundingClientRect(); stage.classList.remove('swap');   // the styles above apply at once, later changes animate again
 };
 spots.forEach((spot, i) => spot.querySelector('.act').addEventListener('click', () => show(i, !spot.firstElementChild.classList.contains('on'))));
 picks.forEach((pick, i) => pick.addEventListener('click', () => show(i, true)));
-document.querySelector('.pick').hidden = false;
 // Every icon has weight. It hangs from its top edge, trails behind the pointer, and swings when it stops.
 // Drag one and let go: it returns to its place. The loop only runs while something is still moving.
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -448,7 +459,8 @@ if (!calm.matches) {
   film.addEventListener('volumechange', () => { sound.classList.toggle('on', !film.muted); sound.setAttribute('aria-label', film.muted ? 'Turn the sound on' : 'Turn the sound off'); film.textTracks[0].mode = film.muted ? 'disabled' : 'showing'; });
 }
 aim();
-addEventListener('resize', aim);
+let wide = innerWidth;
+addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; aim(); } });
 addEventListener('load', aim);
 </script>
 </body>
