@@ -1,3 +1,4 @@
+use crate::Pick;
 use super::{Browser, ChromeWindow, Platform, Window, WindowId, SETTLE};
 use crate::matching::{apps_of, find_opened};
 use crate::model::{Item, Rect};
@@ -10,12 +11,13 @@ use core_foundation::number::CFNumber;
 use core_foundation::string::CFString;
 use core_graphics::geometry::{CGPoint, CGSize};
 use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll};
-use objc2::AnyThread;
-use objc2_foundation::{NSBundle, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL};
+use block2::RcBlock;
+use objc2::{AnyThread, MainThreadMarker};
+use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
-    NSGraphicsContext, NSRunningApplication, NSWorkspace};
+    NSGraphicsContext, NSModalResponseOK, NSOpenPanel, NSRunningApplication, NSWindow, NSWorkspace};
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
 /// `ask` makes macOS show its own request, which also adds this app to the list in System Settings.
@@ -95,6 +97,37 @@ pub fn bundle_name(path: &str) -> Option<String> {
             Some(name.to_string()).filter(|n| !n.is_empty())
         })
         .or_else(|| Some(std::path::Path::new(path).file_stem()?.to_string_lossy().into_owned()))
+}
+
+/// The system's own folder, file or app picker. None if cancelled. Call it off the main thread.
+/// It belongs to our window: a picker run by another program leaves the keyboard with the form behind it.
+pub(crate) fn pick(handle: &tauri::AppHandle, what: Pick) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    let window = handle.get_webview_window("main").ok_or("the window is gone")?;
+    let (send, picked) = mpsc::channel();
+    let folder = matches!(what, Pick::Folder);
+    handle.run_on_main_thread(move || {
+        let (Some(main), Ok(parent)) = (MainThreadMarker::new(), window.ns_window()) else { return };
+        // Tauri keeps this window for as long as the app runs.
+        let Some(parent) = (unsafe { parent.cast::<NSWindow>().as_ref() }) else { return };
+        let panel = NSOpenPanel::openPanel(main);
+        panel.setCanChooseDirectories(folder);
+        panel.setCanChooseFiles(!folder);
+        if matches!(what, Pick::App) {
+            #[allow(deprecated)] // its successor needs one more dependency
+            panel.setAllowedFileTypes(Some(&NSArray::from_retained_slice(&[NSString::from_str("com.apple.application-bundle")])));
+            panel.setDirectoryURL(Some(&NSURL::fileURLWithPath(&NSString::from_str("/Applications"))));
+        }
+        let answer = panel.clone();
+        panel.beginSheetModalForWindow_completionHandler(parent, &RcBlock::new(move |response| {
+            let path = (response == NSModalResponseOK).then(|| answer.URL()?.path()).flatten();
+            let _ = send.send(path.map(|path| path.to_string()));
+        }));
+    }).map_err(|e| e.to_string())?;
+    let path: Option<String> = picked.recv().map_err(|_| "the picker could not be shown")?;
+    // Go to Folder lets a file through.
+    if folder && path.as_ref().is_some_and(|path| !std::path::Path::new(path).is_dir()) { return Err("choose a folder, not a file".into()); }
+    Ok(path)
 }
 
 /// A picked document, with the app that opens its kind.

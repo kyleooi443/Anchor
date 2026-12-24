@@ -16,7 +16,7 @@ use switcher::Handle;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[cfg(target_os = "macos")]
-use platform::mac::{app_icon, bundle_name, Chrome, Mac as Native};
+use platform::mac::{app_icon, bundle_name, pick, Chrome, Mac as Native};
 #[cfg(target_os = "windows")]
 use platform::windows::{app_icon, picked_app, Win as Native};
 
@@ -191,17 +191,8 @@ async fn close_group(handle: AppHandle, id: String, decision: String) -> Result<
 enum Pick { File, Folder, App }
 
 /// The system's own folder, file or app picker. None if cancelled.
-fn pick(what: Pick) -> Result<Option<String>, String> {
-    #[cfg(target_os = "macos")]
-    let mut command = {
-        let mut command = std::process::Command::new("osascript");
-        let what = match what { Pick::File => "file", Pick::Folder => "folder", 
-            // `choose application` lists only the apps that support scripting.
-            Pick::App => "file of type \"com.apple.application-bundle\" default location (path to applications folder)" };
-        command.args(["-e", &format!("POSIX path of (choose {what})")]);
-        command
-    };
-    #[cfg(target_os = "windows")]
+#[cfg(target_os = "windows")]
+fn pick(_: &AppHandle, what: Pick) -> Result<Option<String>, String> {
     let mut command = {
         use std::os::windows::process::CommandExt;
         let (dialog, property, options) = match what {
@@ -218,21 +209,19 @@ fn pick(what: Pick) -> Result<Option<String>, String> {
     };
     let out = command.output().map_err(|e| e.to_string())?;
     let path = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
-    // macOS adds a slash to folders.
-    let path = if path.len() > 1 && path.ends_with('/') { path[..path.len() - 1].to_string() } else { path };
     Ok((out.status.success() && !path.is_empty()).then_some(path))
 }
 
 #[tauri::command]
 async fn pick_folder(handle: AppHandle) -> Result<Option<String>, String> {
-    blocking(handle, |_, _| pick(Pick::Folder)).await?
+    blocking(handle, |handle, _| pick(handle, Pick::Folder)).await?
 }
 
 /// The item for a document the user picked. None if cancelled.
 #[tauri::command]
 async fn pick_document(handle: AppHandle) -> Result<Option<Item>, String> {
-    blocking(handle, |_, _| {
-        let Some(path) = pick(Pick::File)? else { return Ok(None) };
+    blocking(handle, |handle, _| {
+        let Some(path) = pick(handle, Pick::File)? else { return Ok(None) };
         #[cfg(target_os = "macos")]
         let item = platform::mac::document(&path)?;
         // No app: Windows opens it with the default one.
@@ -245,8 +234,8 @@ async fn pick_document(handle: AppHandle) -> Result<Option<Item>, String> {
 /// The item for an installed app the user picked. None if cancelled.
 #[tauri::command]
 async fn pick_app(handle: AppHandle) -> Result<Option<Item>, String> {
-    blocking(handle, |_, _| {
-        let Some(path) = pick(Pick::App)? else { return Ok(None) };
+    blocking(handle, |handle, _| {
+        let Some(path) = pick(handle, Pick::App)? else { return Ok(None) };
         #[cfg(target_os = "macos")]
         let name = bundle_name(&path).ok_or("this app could not be read")?;
         #[cfg(target_os = "windows")]

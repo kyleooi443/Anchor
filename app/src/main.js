@@ -341,6 +341,8 @@ $("confirm").onclose = async () => {
 };
 $("editor").onsubmit = async (event) => {
   event.preventDefault();
+  // The return key still reaches the form while a picker is open.
+  if (document.body.classList.contains("busy")) return;
   const rows = editing.rows.filter((row) => row.ticked);
   // An address left in its field was meant to be saved too.
   const unfinished = ({ saved: { item }, draft }) => item.kind === "Chrome" && (draft?.trim() || !item.tabs.length);
