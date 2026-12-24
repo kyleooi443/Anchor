@@ -613,14 +613,15 @@ mod tests {
     fn another_folder_of_the_same_name_is_neither_adopted_nor_closed() {
         let (f, mut s) = (Fake::default(), Session::default());
         let (mine, other) = (folder("a/app"), folder("b/app"));
-        f.add("Code", "x.rs — app", Some(format!("file://{}/x.rs", other.display())));
+        let theirs = format!("file://{}/x.rs", other.display());
+        f.add("Code", "x.rs — app", Some(theirs.clone()));
         let g = group("g", vec![Item::VsCode { folder: mine }]);
         assert_eq!(close(&g, &mut s, &f, CloseDecision::Ask), CloseOutcome::Closed);
         assert_eq!(f.windows.borrow().len(), 1);
         open(&g, &mut s, &f);
         assert_eq!(f.windows.borrow().len(), 2);
         close(&g, &mut s, &f, CloseDecision::Ask);
-        assert!(f.windows.borrow()[0].document.as_ref().unwrap().contains("/b/app/"));
+        assert_eq!(f.windows.borrow()[0].document, Some(theirs));
     }
 
     #[test]

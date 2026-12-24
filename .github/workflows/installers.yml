@@ -38,7 +38,13 @@ jobs:
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: npm ci
       - run: node --test
-      - run: cargo test --lib --locked
+      - run: cargo test --lib --locked 2>&1 | tee test.log
+        shell: bash
+        working-directory: app/src-tauri
+      # The full log needs a GitHub account; this puts the reason on the run's page for everyone.
+      - if: failure()
+        run: test ! -f test.log || echo "::error::$(tail -n 60 test.log | tr -d '\r' | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+        shell: bash
         working-directory: app/src-tauri
       - run: npm run tauri build -- ${{ matrix.args }}
       - uses: actions/upload-artifact@v7
