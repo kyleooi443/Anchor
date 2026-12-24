@@ -6,7 +6,7 @@ I made it because designing, coding and online classes each need different apps,
 
 A group can hold:
 
-- Chrome windows with their tabs
+- Chrome windows with their tabs (Mac only for now)
 - VS Code projects
 - Terminal and Finder folders
 - documents and most other apps
@@ -15,7 +15,9 @@ A group can hold:
 
 ## Install
 
-There's no download yet. You need [Rust](https://rustup.rs), [Node](https://nodejs.org) and Chrome.
+There's no download yet. You need [Git](https://git-scm.com), [Rust](https://rustup.rs) and [Node](https://nodejs.org).
+
+On Windows, first install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++** ticked. Windows 10 may also need [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/), which Windows 11 already has.
 
 ```bash
 git clone https://github.com/kyleooi443/Anchor.git
@@ -37,8 +39,6 @@ Anchor then asks for permission to move windows and use Chrome. If you rebuild i
 ```bash
 npm run tauri dev
 ```
-
-Then open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick the `extension` folder.
 
 ## Use
 
