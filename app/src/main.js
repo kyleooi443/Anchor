@@ -6,7 +6,7 @@ const { listen } = window.__TAURI__.event;
 document.body.classList.toggle("mac", navigator.platform.startsWith("Mac"));
 
 const $ = (id) => document.getElementById(id);
-let listing = { groups: [], setup: [], error: null, document_app: "" };
+let listing = { groups: [], setup: [], error: null };
 let shown = ""; // the listing on screen, as text
 let selected = null; // id of the group on the right
 let editing = null; // { id, name, rows: [{ saved, ticked, window, title, used_by, expanded, draft, problem }] }
@@ -173,8 +173,16 @@ function itemRow(row) {
   label.append(box, icon(item), words(name, [detail, row.title, used].filter(Boolean).join(" · ")));
   if (key) {
     label.append(button("Change…", async () => {
-      const path = await run("pick_path", { file: key === "path" });
-      if (path) { item[key] = path; drawItems(); }
+      if (key === "path") {
+        const picked = await run("pick_document");
+        if (!picked) return;
+        row.saved.item = picked;
+      } else {
+        const folder = await run("pick_folder");
+        if (!folder) return;
+        item[key] = folder;
+      }
+      drawItems();
     }));
   }
   li.append(label);
@@ -280,9 +288,11 @@ async function addWindow(kind) {
     item = { kind, tabs: [] };
   } else if (kind === "App") {
     item = await run("pick_app");
+  } else if (kind === "Document") {
+    item = await run("pick_document");
   } else {
-    const path = await run("pick_path", { file: kind === "Document" });
-    if (path) item = kind === "Document" ? { kind, app: listing.document_app, path } : { kind, folder: path };
+    const folder = await run("pick_folder");
+    if (folder) item = { kind, folder };
   }
   if (!item || editing !== current) return; // cancelled, or the editor was closed meanwhile
   const row = { ...plain({ item, frame: null }), expanded: true };
@@ -358,6 +368,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 listen("changed", refresh);
+listen("select", ({ payload }) => { selected = payload; draw(); });
 listen("save-screen", saveScreen);
 window.addEventListener("focus", refresh);
 // Chrome connects, and windows close, without telling this screen.

@@ -55,8 +55,6 @@ struct Listing {
     groups: Vec<GroupView>,
     error: Option<String>,
     setup: Vec<Step>,
-    /// The app a picked document opens with; empty means the system default.
-    document_app: &'static str,
 }
 
 /// Something the user must still allow or install.
@@ -142,7 +140,6 @@ async fn list_groups(handle: AppHandle) -> Result<Listing, String> {
             groups: core.view(&app.platform, &app.chrome),
             error: core.store.as_ref().err().cloned(),
             setup,
-            document_app: if cfg!(target_os = "macos") { "Preview" } else { "" },
         }
     }).await
 }
@@ -198,7 +195,9 @@ fn pick(what: Pick) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = std::process::Command::new("osascript");
-        let what = match what { Pick::File => "file", Pick::Folder => "folder", Pick::App => "application as alias" };
+        let what = match what { Pick::File => "file", Pick::Folder => "folder", 
+            // `choose application` lists only the apps that support scripting.
+            Pick::App => "file of type \"com.apple.application-bundle\" default location (path to applications folder)" };
         command.args(["-e", &format!("POSIX path of (choose {what})")]);
         command
     };
@@ -225,8 +224,22 @@ fn pick(what: Pick) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn pick_path(handle: AppHandle, file: bool) -> Result<Option<String>, String> {
-    blocking(handle, move |_, _| pick(if file { Pick::File } else { Pick::Folder })).await?
+async fn pick_folder(handle: AppHandle) -> Result<Option<String>, String> {
+    blocking(handle, |_, _| pick(Pick::Folder)).await?
+}
+
+/// The item for a document the user picked. None if cancelled.
+#[tauri::command]
+async fn pick_document(handle: AppHandle) -> Result<Option<Item>, String> {
+    blocking(handle, |_, _| {
+        let Some(path) = pick(Pick::File)? else { return Ok(None) };
+        #[cfg(target_os = "macos")]
+        let item = platform::mac::document(&path)?;
+        // No app: Windows opens it with the default one.
+        #[cfg(target_os = "windows")]
+        let item = Item::Document { app: String::new(), path: path.into() };
+        Ok(Some(item))
+    }).await?
 }
 
 /// The item for an installed app the user picked. None if cancelled.
@@ -263,7 +276,7 @@ pub fn run() {
         // Two copies would fight over Chrome and the groups file.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, delete_group, open_group, close_group, pick_path, pick_app, open_settings, item_icon])
+        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, delete_group, open_group, close_group, pick_folder, pick_document, pick_app, open_settings, item_icon])
         .setup(|app| {
             let dir = chrome::data_dir();
             app.manage(App {

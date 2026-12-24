@@ -11,7 +11,7 @@ use core_foundation::string::CFString;
 use core_graphics::geometry::{CGPoint, CGSize};
 use core_graphics::window::{copy_window_info, kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionAll};
 use objc2::AnyThread;
-use objc2_foundation::{NSBundle, NSDictionary, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSBundle, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
     NSGraphicsContext, NSRunningApplication, NSWorkspace};
 use std::collections::HashSet;
@@ -32,9 +32,8 @@ fn command(item: &Item) -> Result<(String, Vec<String>), String> {
     let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
     Ok(match item {
         Item::VsCode { folder } => (vscode_cli(), vec!["-n".into(), text(folder)]),
-        Item::App { app } => ("open".into(), vec!["-a".into(),
-            if by_name(app).is_some() { app.clone() } else { installed(app).unwrap_or_else(|| app.clone()) }]),
-        Item::Document { app, path } => ("open".into(), vec!["-a".into(), app.clone(), text(path)]),
+        Item::App { app } => ("open".into(), vec!["-a".into(), to_open(app)]),
+        Item::Document { app, path } => ("open".into(), vec!["-a".into(), to_open(app), text(path)]),
         Item::Terminal { folder } => ("open".into(), vec!["-a".into(), "Terminal".into(), text(folder)]),
         Item::FileManager { folder } => ("open".into(), vec![text(folder)]),
         Item::Chrome { .. } => return Err("Chrome tabs are opened by Chrome".into()),
@@ -96,6 +95,29 @@ pub fn bundle_name(path: &str) -> Option<String> {
             Some(name.to_string()).filter(|n| !n.is_empty())
         })
         .or_else(|| Some(std::path::Path::new(path).file_stem()?.to_string_lossy().into_owned()))
+}
+
+/// A picked document, with the app that opens its kind.
+pub fn document(path: &str) -> Result<Item, String> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+    let app = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)
+        .and_then(|app| bundle_name(&app.path()?.to_string()))
+        .ok_or("no app on this Mac opens this kind of document")?;
+    Ok(document_in(app, path))
+}
+
+fn document_in(app: String, path: &str) -> Item {
+    if app == "Google Chrome" {
+        // Opened as a document it would join a window the user already has, and closing the group would close that one.
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path)).absoluteString();
+        return Item::Chrome { tabs: url.iter().map(|url| url.to_string()).collect() };
+    }
+    Item::Document { app, path: path.into() }
+}
+
+/// What `open -a` needs to find this app: its name, or its bundle if the file has another name.
+fn to_open(app: &str) -> String {
+    if by_name(app).is_some() { app.into() } else { installed(app).unwrap_or_else(|| app.into()) }
 }
 
 /// Finds an installed app as `open -a` does.
@@ -533,6 +555,33 @@ mod tests {
         let (program, args) = command(&item).unwrap();
         assert_eq!(program, "open");
         assert_eq!(args, ["-a", "Preview", "/u/a b \"c\".pdf"]);
+    }
+
+    #[test]
+    fn a_document_opens_in_an_app_whose_file_has_another_name() {
+        let (_, args) = command(&Item::Document { app: "Voice Memos".into(), path: "/u/a.m4a".into() }).unwrap();
+        assert_eq!(args, ["-a", "/System/Applications/VoiceMemos.app", "/u/a.m4a"]);
+    }
+
+    #[test]
+    fn a_picked_document_gets_the_app_that_opens_its_kind() {
+        let pick = |name: &str| {
+            let path = std::env::temp_dir().join(format!("anchor-{}-{name}", std::process::id()));
+            std::fs::write(&path, "x").unwrap();
+            let item = document(path.to_str().unwrap());
+            std::fs::remove_file(&path).unwrap();
+            (item, path)
+        };
+        let (item, path) = pick("a b.txt");
+        let Ok(Item::Document { app, path: picked }) = item else { panic!("{item:?}") };
+        assert_eq!(picked, path);
+        assert!(!app.is_empty() && app != "Preview", "{app}");
+        assert!(pick("x.nosuchkind").0.is_err());
+    }
+
+    #[test]
+    fn a_document_that_chrome_opens_becomes_a_tab_of_its_own_window() {
+        assert_eq!(document_in("Google Chrome".into(), "/u/a b.html"), Item::Chrome { tabs: vec!["file:///u/a%20b.html".into()] });
     }
 
     #[test]

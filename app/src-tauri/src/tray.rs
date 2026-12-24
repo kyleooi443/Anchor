@@ -79,7 +79,7 @@ fn menu(handle: &AppHandle, lines: &[Line]) -> tauri::Result<Menu<tauri::Wry>> {
         sub.append(&item(format!("close:{}", line.id), "Close")?)?;
         if line.failed {
             sub.append(&item(format!("retry:{}", line.id), "Retry")?)?;
-            sub.append(&item("show".into(), "Show What Failed")?)?;
+            sub.append(&item(format!("failed:{}", line.id), "Show What Failed")?)?;
         }
         menu.append(&sub)?;
     }
@@ -93,6 +93,12 @@ fn menu(handle: &AppHandle, lines: &[Line]) -> tauri::Result<Menu<tauri::Wry>> {
     Ok(menu)
 }
 
+/// Shows the window with this group, whose page says what failed.
+fn show_group(handle: &AppHandle, group: &str) {
+    show(handle);
+    let _ = handle.emit("select", group);
+}
+
 fn clicked(handle: &AppHandle, id: &str) {
     match id {
         "quit" => handle.exit(0),
@@ -103,6 +109,7 @@ fn clicked(handle: &AppHandle, id: &str) {
         }
         _ => {
             let Some((action, group)) = id.split_once(':') else { return };
+            if action == "failed" { return show_group(handle, group); }
             let (action, group, handle) = (action.to_string(), group.to_string(), handle.clone());
             tauri::async_runtime::spawn_blocking(move || {
                 let mut needs_attention = false;
@@ -121,7 +128,7 @@ fn clicked(handle: &AppHandle, id: &str) {
                     result
                 });
                 if needs_attention || result.is_err() {
-                    show(&handle);
+                    show_group(&handle, &group);
                 }
             });
         }
