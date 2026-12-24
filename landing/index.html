@@ -6,11 +6,11 @@
 <title>Anchor: save your open windows as a group</title>
 <meta name="description" content="Anchor saves the windows you have open as a group, so you can close them together and open them again later. Free and open source.">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Anchor: your whole setup, back in place">
+<meta property="og:title" content="Anchor: close everything, keep your place">
 <meta property="og:description" content="Save the windows you have open as a group. Close them together, and open them again later. Free and open source.">
 <meta property="og:url" content="https://anchor-groups.vercel.app/">
 <meta property="og:image" content="https://anchor-groups.vercel.app/img/share.jpg">
-<meta property="og:image:alt" content="The headline Your whole setup, back in place, above three glass folders of windows">
+<meta property="og:image:alt" content="The headline Close everything. Keep your place. under a blue folder with app icons floating around it">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#f7f8fa">
 <link rel="icon" type="image/png" href="img/favicon.png">
@@ -93,9 +93,6 @@ button.f:focus-visible { outline-offset: 10px; }
 .p1 { --cx: 82px; --cr: -2deg; --x: 24px; --y: 78px; --r: -11deg; }
 .p2 { --cx: 166px; --cr: 1deg; --x: 128px; --y: 10px; --r: -2deg; }
 .p3 { --cx: 250px; --cr: 3deg; --x: 268px; --y: 50px; --r: 10deg; }
-.on .p { transform: translate(var(--x), var(--y)) rotate(var(--r)); }
-.on .p2 { transition-delay: .05s; } .on .p3 { transition-delay: .1s; }
-.save .p1 { --x: 6px; --y: 22px; --r: -18deg; } .save .p2 { --x: 140px; --y: -58px; --r: 3deg; } .save .p3 { --x: 284px; --y: 0px; --r: 17deg; }
 .p img { width: 100%; height: 100%; object-fit: cover; object-position: 0 0; border-radius: 13px; }
 .doc { display: block; padding: 18px 16px; }
 .doc b { display: block; margin-bottom: 18px; font-size: 16px; font-weight: 700; line-height: 1.18; letter-spacing: -.02em; }
@@ -103,8 +100,11 @@ button.f:focus-visible { outline-offset: 10px; }
 .doc i:nth-of-type(3n) { width: 62%; margin-bottom: 20px; }
 .lid { left: 0; bottom: 0; width: 460px; height: 260px; transform-origin: 50% 100%; transition: transform .75s var(--spring); }
 .on .lid { transform: perspective(1300px) rotateX(-13deg); }
-.blur, .tint { inset: 0; clip-path: path("M30 0H200C222 0 228 8 240 22L250 34C258 43 266 46 280 46H430C448 46 461 60 459 78L446 230C444 248 432 260 414 260H46C28 260 16 248 14 230L1 30C0 12 12 0 30 0Z"); }
-.blur { -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
+.tint { inset: 0; clip-path: path("M30 0H200C222 0 228 8 240 22L250 34C258 43 266 46 280 46H430C448 46 461 60 459 78L446 230C444 248 432 260 414 260H46C28 260 16 248 14 230L1 30C0 12 12 0 30 0Z"); }
+/* Two plain rounded panes, because Chrome sometimes drops a clip or mask on a tilted blur. */
+.blur::before, .blur::after { content: ""; position: absolute; -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
+.blur::before { left: 4px; top: 0; width: 211px; height: 46px; border-radius: 30px 14px 0 0; }
+.blur::after { left: 16px; top: 46px; width: 428px; height: 212px; border-radius: 0 12px 34px 34px; }
 .tint { background: radial-gradient(300px 110px at 26% 0, rgb(255 255 255 / .8), transparent), linear-gradient(rgb(250 251 253 / .5), rgb(240 242 247 / .86) 58%, rgb(226 230 238 / .96)); }
 .blue { background: radial-gradient(320px 120px at 26% 0, rgb(255 255 255 / .42), transparent), linear-gradient(rgb(92 160 255 / .42), rgb(18 104 240 / .86) 58%, rgb(8 80 212 / .97)); opacity: 0; transition: opacity .5s; }
 .on .blue { opacity: 1; }
@@ -116,45 +116,6 @@ button.f:focus-visible { outline-offset: 10px; }
 .tag small { margin-top: 3px; font-size: 18px; }
 .f:not(.on) small { color: var(--soft); }
 .on .is-off, .f:not(.on) .is-on { display: none; }
-.sw { position: relative; flex: none; width: 76px; height: 44px; border-radius: 99px; background: rgb(60 70 95 / .2); box-shadow: inset 0 1px 3px rgb(20 30 60 / .22), 0 1px rgb(255 255 255 / .5); transition: background .4s; }
-.on .sw { background: rgb(255 255 255 / .3); box-shadow: inset 0 1px 3px rgb(0 20 80 / .3), 0 1px rgb(255 255 255 / .2); }
-.sw::after { content: ""; position: absolute; left: 4px; top: 4px; width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(#fff, #eef0f5); box-shadow: 0 1px 1px rgb(20 30 60 / .16), 0 4px 9px rgb(20 30 60 / .25); transition: transform .5s var(--spring); }
-.on .sw::after { transform: translateX(32px); }
-
-/* First screen */
-.hero { position: relative; isolation: isolate; overflow-x: clip; padding: 6.25rem var(--s) 0; text-align: center; }
-.hero::before { content: ""; position: absolute; inset: 0 0 -6rem; z-index: -1;
-  background: radial-gradient(min(40rem, 90vw) 24rem at 50% 66%, rgb(70 140 255 / .12), transparent 70%), radial-gradient(60rem 22rem at 50% 0, rgb(255 255 255 / .95), transparent 75%); }
-.stage { --k: .95; --gap: 25.5rem; position: relative; height: calc(420px * var(--k) + 5.5rem); margin: 1.75rem 0 0; padding: 0; list-style: none; perspective: 1700px; }
-.stage li {
-  position: absolute; left: 50%; top: 0; width: calc(460px * var(--k)); height: calc(420px * var(--k)); margin-left: calc(-230px * var(--k)); transform-origin: 50% 100%;
-  transform: translateX(calc(var(--p) * var(--gap))) translateY(calc(var(--a, 0) * -1.25rem)) rotateY(calc(var(--p) * -16deg)) scale(calc(1 - var(--a, 0) * .27));
-  z-index: calc(2 - var(--a, 0)); transition: transform .8s var(--ease);
-}
-.stage li[style*="--p:-1"], .stage li[style*="--p:1"] { --a: 1; }
-.stage .f { transform: scale(var(--k)); transform-origin: 0 0; --k: inherit; }
-@media (min-height: 62rem) { .stage { --k: 1.08; --gap: 28rem; } }
-@media (max-height: 53rem) { .stage { --k: .86; --gap: 23rem; } }
-@media (max-height: 43rem) { .stage { --k: .76; --gap: 21rem; } }
-@media (max-width: 64rem) { .stage { --k: .86; --gap: 42vw; } }
-@media (max-width: 40rem) { .stage { --k: .66; --gap: 62vw; margin-top: 2.25rem; } }
-@media (max-width: 22rem) { .stage { --k: .58; } }
-
-/* How it works */
-section { padding-block: var(--l); }
-.mid { text-align: center; }
-.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--m) 1.25rem; margin-top: 4.5rem; padding: 0; list-style: none; text-align: center; }
-.pic { --k: .64; width: calc(460px * var(--k)); height: calc(420px * var(--k)); margin: 0 auto 1.75rem; }
-.pic .f { transform: scale(.64); transform-origin: 0 0; }
-.steps p { max-width: 19em; margin: .25rem auto 0; color: var(--soft); text-wrap: balance; }
-@media (max-width: 60rem) { .steps { grid-template-columns: 1fr; gap: 4.5rem; } }
-
-/* The real app */
-.app { padding-block: 0; }
-.panel { position: relative; overflow: hidden; border-radius: 2.5rem; padding: clamp(3rem, 6vw, 4.5rem) var(--s) 0; text-align: center; background: linear-gradient(#e6eaf2, #f1f3f8); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .7), 0 0 0 1px rgb(27 27 31 / .04); }
-.shot { width: min(45rem, 100%); margin: var(--m) auto -5.5rem; border-radius: .875rem; overflow: hidden; box-shadow: 0 0 0 1px rgb(0 0 0 / .5), 0 2px 6px rgb(20 28 50 / .2), 0 40px 90px rgb(20 34 80 / .34); }
-.shot img { width: 100%; }
-@media (max-width: 40rem) { .panel { border-radius: 2rem; } .shot { margin-bottom: -2.5rem; } }
 
 /* Get started and questions share one folder */
 .end { padding-block: calc(var(--l) + 3rem) var(--l); }
@@ -162,8 +123,6 @@ section { padding-block: var(--l); }
 .big::before { content: ""; position: absolute; left: 0; bottom: calc(100% - 1px); width: 44%; height: 3.25rem; border-radius: 2.5rem 0 0; background: #fff; }
 .big > svg { position: absolute; left: calc(44% - 1px); bottom: calc(100% - 1px); width: 6.5rem; height: 3.25rem; fill: #fff; }
 .start { margin-top: -3rem; }
-.under { position: relative; white-space: nowrap; }
-.under svg { position: absolute; left: -2%; bottom: -.14em; width: 104%; height: .2em; overflow: visible; }
 .todo { margin: 1.75rem 0 2rem; padding: 0; list-style: none; counter-reset: n; }
 .todo li { counter-increment: n; display: grid; grid-template-columns: 2.25rem 1fr; margin-top: 1.25rem; }
 .todo li::before { content: counter(n); grid-row: span 2; font-size: 1.25rem; font-weight: 650; line-height: 1.3; color: var(--soft); }
@@ -180,31 +139,185 @@ section { padding-block: var(--l); }
 footer { padding-bottom: var(--m); color: var(--soft); text-align: center; }
 footer a { display: inline-block; padding-block: .7rem; }
 
-/* Opening, under 3 seconds. Plain CSS, so it runs without scripts. */
+
+/* Sample windows. All sizes are in em, so font-size sets how big one is. --bh is the height of the page inside. */
+.w { overflow: hidden; border-radius: .75em; background: #fff; color: #23252d; text-align: left; line-height: 1.35;
+  box-shadow: 0 0 0 .5px rgb(20 28 50 / .22), 0 .1em .2em rgb(20 30 60 / .08), 0 .7em 1.4em rgb(30 45 90 / .1), 0 2.2em 4em rgb(30 45 90 / .17); }
+.w header { display: flex; align-items: center; gap: .42em; height: 2.3em; padding-inline: .85em; background: linear-gradient(#f3f4f7, #e9ebf0); box-shadow: inset 0 -1px rgb(20 28 50 / .08); color: #5a5d68; white-space: nowrap; }
+.w header i { flex: none; width: .64em; height: .64em; border-radius: 50%; background: #cdd0d9; }
+.web header i:nth-of-type(1) { background: #ff5f57; } .web header i:nth-of-type(2) { background: #febc2e; } .web header i:nth-of-type(3) { margin-right: .3em; background: #28c840; }
+.w header > span { margin-inline: auto; padding-right: 3.2em; font-size: .78em; font-weight: 600; }
+.w .tabs { background: #dfe2ea; box-shadow: none; }
+.w .tabs > span { display: flex; align-items: center; gap: .45em; align-self: flex-end; margin: 0; padding: .42em .7em .46em .6em; border-radius: .7em .7em 0 0; font-size: .7em; font-weight: 500; }
+.w .tabs u { width: .7em; height: .7em; border-radius: 50%; background: var(--c); }
+.w .tabs .now { background: #fff; color: #23252d; font-weight: 600; }
+.find { display: flex; align-items: center; gap: .7em; height: 2.1em; padding-inline: .8em; box-shadow: inset 0 -1px rgb(20 28 50 / .08); }
+.find svg { flex: none; width: 3.5em; fill: none; stroke: #777b88; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.find span { flex: 1; padding: .22em 1em; border-radius: 9em; background: #eff1f5; color: #5a5d68; font-size: .74em; }
+.b { position: relative; height: var(--bh, 11.3em); overflow: hidden; }
+.web .b { height: var(--bh, 9.2em); }
+.b b { display: block; font-size: 1.18em; font-weight: 700; letter-spacing: -.02em; }
+.map svg { display: block; width: 100%; height: 100%; }
+.note { position: absolute; left: .75em; bottom: .75em; padding: .5em .85em .55em; border-radius: .65em; background: #fff; color: #5a5d68; font-size: .8em; box-shadow: 0 0 0 .5px rgb(20 28 50 / .14), 0 .4em 1.2em rgb(20 30 60 / .2); }
+.note b { color: #23252d; font-size: 1.1em; }
+.sheet { display: grid; grid-auto-rows: 1fr; }
+.sheet p { display: flex; align-items: stretch; border-bottom: 1px solid #e7e9ef; }
+.sheet p > * { display: flex; align-items: center; }
+.sheet small { justify-content: center; width: 2.4em; background: #f5f6f9; border-right: 1px solid #e1e4eb; color: #727685; font-size: .7em; }
+.sheet span { padding-inline: .8em; font-size: .9em; }
+.sheet span:nth-of-type(1) { flex: 1; border-right: 1px solid #e7e9ef; white-space: nowrap; }
+.sheet span:nth-of-type(2) { justify-content: flex-end; width: 4.7em; font-variant-numeric: tabular-nums; }
+.sheet .cols { background: #f5f6f9; color: #5a5d68; font-weight: 600; }
+.sheet .sum { font-weight: 700; } .sheet .sum span:last-child { box-shadow: inset 0 0 0 .12em #56806a; }
+.ticks { padding: 1em 1.25em; }
+.ticks small { font-size: .78em; color: #6a6e7b; }
+.ticks p { display: flex; align-items: center; gap: .65em; margin-top: .5em; font-size: .94em; }
+.ticks small + p { margin-top: .6em; }
+.ticks i { flex: none; width: 1.15em; height: 1.15em; border: .11em solid #a9afbd; border-radius: 50%; }
+.ticks .done { color: #6a6e7b; }
+.ticks .done i { border-color: #596072; background: #596072 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.4 5.2l1.800 1.800 3.400-3.900'/%3E%3C/svg%3E"); }
+.files { padding: .2em .7em; font-size: 1em; }
+.files p { display: flex; align-items: center; gap: .55em; height: 1.95em; padding-inline: .5em; border-radius: .4em; white-space: nowrap; }
+.files p:nth-child(odd):not(.cols) { background: #f5f6f9; }
+.files svg { flex: none; width: 1.15em; }
+.files span:first-of-type { flex: 1; font-size: .88em; } .files span:last-of-type { color: #6a6e7b; font-size: .78em; }
+.files .cols { height: 1.8em; color: #6a6e7b; border-bottom: 1px solid #e7e9ef; border-radius: 0; font-weight: 600; } .files .cols span { font-size: .74em; }
+.badge { position: absolute; right: -.7em; bottom: -.9em; width: 3.3em; filter: drop-shadow(0 .35em .55em rgb(30 50 100 / .24)); }
+
+/* What sits inside a closed folder, seen through the glass */
+.p { height: 190px; border: 0; border-radius: 14px; opacity: 1; transition: transform .6s var(--ease), opacity .3s; transform: translate(var(--cx), 200px) rotate(var(--cr)) scale(.72); }
+.p1 { --cx: 58px; background: linear-gradient(#eceef2 24px, var(--c1) 24px 60%, var(--c2) 60%); }
+.p2 { --cx: 162px; background: linear-gradient(#eceef2 24px, #fff 24px); }
+.p3 { --cx: 262px; background: linear-gradient(#eceef2 24px, var(--c3) 24px 65%, var(--c4) 65%); }
+.on .p { opacity: 0; transform: translate(var(--cx), 150px) rotate(var(--cr)) scale(.72); }
+.act { min-width: 118px; height: 58px; padding: 0 28px; border: 0; border-radius: 99px; background: #fff; color: #1b1b1f; font: inherit; font-size: 21px; font-weight: 650; cursor: pointer; box-shadow: 0 1px 2px rgb(20 30 60 / .16), 0 6px 16px rgb(20 30 60 / .16); -webkit-tap-highlight-color: transparent; }
+.on .act { color: #0a45b0; }
+.act::after { content: ""; position: absolute; inset: -160px -34px -28px; border-radius: 36px; }   /* the whole folder is the target */
+.act:focus-visible { outline: 0; } .act:focus-visible::after { outline: 4px solid var(--text); outline-offset: 6px; }
+.act:active { background: #e6eaf2; }   /* no scale here: it would move the click area mid-click */
+
+/* First screen: one folder, and the apps of a group floating around it. --k sizes the folder, --ux and --uy are the steps of the grid the icons sit on. */
+.hero { --k: .6; --ux: min(1vw, 1.1rem); --uy: min(1svh, .6rem); --u: min(1.111vw, 1.777svh, 1.25rem); position: relative; isolation: isolate; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100svh; overflow: clip; overflow-clip-margin: 0; padding: 7rem var(--s) 3.5rem; text-align: center; }
+.hero::before, .hero::after { content: ""; position: absolute; inset: 0; z-index: -2; background: radial-gradient(50rem 45% at 50% 66%, #fff, transparent 75%); }
+.hero::after { background: radial-gradient(34rem 22rem at 46% 29%, rgb(64 120 255 / .17), transparent 100%), radial-gradient(26rem 18rem at 58% 37%, rgb(120 110 255 / .1), transparent 100%); opacity: 0; transition: opacity .6s .25s; }
+.hero:has(.on)::after { opacity: 1; transition-delay: 0s; }
+.scene { pointer-events: none; -webkit-user-select: none; user-select: none; position: relative; width: 100%; height: calc(420px * var(--k)); }
+.stage { position: absolute; inset: 0; margin: 0; padding: 0; list-style: none; pointer-events: none; }
+.stage li { position: absolute; left: 50%; top: 0; width: calc(460px * var(--k)); height: 100%; margin-left: calc(-230px * var(--k)); z-index: 4; transition: transform .6s var(--ease), opacity .3s, visibility .3s; }
+.stage li[style*="1"] { opacity: 0; visibility: hidden; transform: translateX(calc(var(--p) * 5rem)) scale(.86); }
+.stage .f { transform: scale(var(--k)); transform-origin: 0 0; --k: inherit; }
+.stage .act { pointer-events: auto; }
+.pick { display: flex; gap: .125rem; margin-top: 1.75rem; padding: .1875rem; border-radius: 99px; background: rgb(110 122 150 / .13); }
+.pick[hidden] { display: none; }
+.pick button { min-width: 5rem; height: 2.75rem; padding: 0 1.125rem; border: 0; border-radius: 99px; background: none; color: #50535f; font: inherit; font-size: .9375rem; font-weight: 600; cursor: pointer; transition: background .25s, color .25s, box-shadow .25s; }
+.pick button:hover { color: var(--text); }
+.pick [aria-pressed="true"] { background: #fff; color: var(--text); box-shadow: 0 0 0 .5px rgb(20 28 50 / .08), 0 2px 6px rgb(20 30 60 / .13); }
+h1 { display: grid; margin-top: clamp(1.25rem, 3.2svh, 2.25rem); font-size: clamp(2.375rem, min(10.4vw, 8.6svh), 5rem); font-weight: 700; line-height: 1.04; letter-spacing: -.036em; }
+h1 > * { grid-area: 1 / 1; transition: opacity .35s .28s, filter .45s .28s, transform .6s .28s var(--ease); }
+h1 > * > :last-child { color: #6b6f7c; }
+h1 .off { opacity: 0; filter: blur(10px); transform: scale(.97); transition-delay: .1s; }
+.hero .lead { max-width: 29em; margin-top: 1.25rem; font-size: clamp(1.0625rem, 2.1svh, 1.25rem); line-height: 1.42; letter-spacing: -.012em; }
+.hero .buttons { margin-top: 1.5rem; }
+
+/* One sequence. Closing: the icons land, the lid shuts, the colour drains. Opening: the lid tips, then the icons leave, nearest first. */
+.stage .lid { transition: transform .55s .38s var(--spring); } .stage .on .lid { transition: transform .7s var(--spring); }
+.stage .blue, .stage .back::after, .stage .shade, .stage .shade::after { transition-delay: .36s; } .stage .on :is(.blue, .shade), .stage .on :is(.back, .shade)::after { transition-delay: 0s; }
+.stage .f :is(.tag, small) { transition: color .3s .4s; } .stage .on :is(.tag, small) { transition-delay: 0s; }
+.stage .p { transition: transform .5s .34s var(--ease), opacity .3s .34s; } .stage .on .p { transition-delay: 0s; }
+.air { position: absolute; inset: 0; pointer-events: none; }
+.win { --w: calc(var(--size) * var(--u)); position: absolute; z-index: -1; left: 50%; top: calc(50% + var(--y) * var(--uy)); width: var(--w); height: var(--w); margin: calc(var(--w) / -2); transform-origin: 50% 0; opacity: 0;
+  transform: translate(0, var(--dy, 0)) rotate(0deg) scale(.3); transition: transform .56s var(--late, 0s) cubic-bezier(.55, 0, .25, 1), opacity .16s calc(.36s + var(--late, 0s)); }
+.out .win { opacity: 1; transform: translate(calc(var(--x) * var(--ux)), 0) rotate(var(--r, 0deg)) scale(1); transition: transform .85s var(--late, 0s) var(--spring), opacity .15s var(--late, 0s); }
+.win img { position: absolute; inset: 0; width: 100%; height: 100%; transition: scale .3s var(--ease); }
+.win img:first-child { translate: 0 24%; filter: blur(calc(var(--w) * .17)) saturate(1.5); opacity: .42; }   /* its colour falls on the page, light from above */
+/* x and y count from the middle of the folder. Near ones are large and out of focus, far ones small. */
+.a1 { --x: -19.5; --y: -6; --size: 5.4; --r: -8deg; --deep: 15; }
+.a2 { --x: 18; --y: -9; --size: 4.2; --r: 7deg; --deep: 10; --late: .03s; }
+.a3 { --x: 27.5; --y: 7; --size: 6.4; --r: 9deg; --deep: 20; --late: .06s; }
+.a4 { --x: -30.5; --y: 13; --size: 6.8; --r: -10deg; --deep: 22; --late: .08s; }
+.a5 { --x: -31.5; --y: 41; --size: 4.6; --r: 8deg; --deep: 11; --late: .11s; }
+.a6 { --x: 32; --y: 37; --size: 5.4; --r: -7deg; --deep: 14; --late: .12s; }
+.a7 { --x: -31.5; --y: -11; --size: 3.2; --r: 5deg; --deep: 6; --late: .1s; }
+.a8 { --x: -48; --y: 27; --size: 14; --r: 10deg; --deep: 42; --late: .14s; } .a9 { --x: 48; --y: -3; --size: 15; --r: -10deg; --deep: 46; --late: .15s; }
+:is(.a8, .a9) img:last-of-type { filter: blur(calc(var(--w) * .075)); } :is(.a8, .a9) img:first-child { opacity: .25; }
+/* The script moves icons with translate and rotate, on top of the resting place above. */
+@media (hover: hover) { .out .win:not(.a8, .a9) { pointer-events: auto; cursor: grab; } .win:not(.a8, .a9):hover img { scale: 1.05; } }
+.win.held { z-index: 6; cursor: grabbing; } .win.held img { scale: 1.1; }
+.hand { position: absolute; left: 66%; top: 66%; width: 1.4rem; filter: drop-shadow(0 .12em .18em rgb(0 0 0 / .35)); transition: opacity .3s; }
+.touched .hand, .held .hand { opacity: 0; }
+@media (hover: none), (max-width: 64rem) { .hand { display: none; } }
+
+@media (min-height: 60rem) and (min-width: 84.01rem) { .hero { --k: .72; } }
+@media (max-height: 53rem) and (min-width: 40.01rem) { .hero { --k: .5; padding: 5.75rem var(--s) 2.25rem; } .pick { margin-top: 1.25rem; } .hero .lead { margin-top: .875rem; } .hero .buttons { margin-top: 1.125rem; } }
+@media (max-height: 43rem) and (min-width: 40.01rem) { .hero { --k: .4; padding: 4.75rem var(--s) 1.5rem; } .pick { margin-top: .875rem; } h1 { margin-top: .75rem; } }
+/* Narrow screens: the words need the full width, so the icons stay up around the folder. */
+@media (max-width: 64rem) {
+  .hero { --ux: 1vw; --uy: .5rem; --u: 1.15rem; padding-top: 11rem; }
+  .a1 { --x: -31; --y: -13; } .a2 { --x: 20; --y: -21; } .a3 { --x: 34; --y: -2; --size: 5.6; } .a4 { --x: -36; --y: 10; --size: 5.4; } .a5 { --x: -14; --y: -22; --size: 3.4; } .a6 { --x: 31; --y: 17; --size: 4.2; } .a7 { display: none; }
+  .a8 { --x: -51; --y: -22; --size: 9; } .a9 { --x: 52; --y: 6; --size: 10; }
+}
+@media (max-width: 40rem) {
+  .hero { --k: .47; --u: .68rem; --uy: .4rem; padding-top: 10rem; padding-bottom: 2.5rem; } .hero .buttons { gap: .625rem; margin-top: 1.375rem; }
+  .a1 { --x: -35; --y: -14; } .a3 { --x: 41; --y: -3; } .a4 { --x: -42; --y: 7; } .a6 { --x: 40; --y: 18; } .a5 { --x: -12; --y: -21; } .a2 { --x: 19; --y: -21; }
+  .a8 { --x: -53; --y: 27; --size: 8; } .a9 { --x: 53; --y: -19; }
+}
+
+/* Save, close, open */
+section { padding-block: var(--l); }
+h2 { font-size: clamp(2rem, 4.6vw, 3rem); line-height: 1.08; letter-spacing: -.032em; }
+.mid { text-align: center; }
+.mid + .lead { text-align: center; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2.5rem; margin-top: 4rem; padding: 0; list-style: none; text-align: center; }
+.steps li > p { max-width: 20em; margin: .25rem auto 0; color: var(--soft); text-wrap: balance; }
+.pic { position: relative; display: flex; justify-content: center; height: 18rem; margin-bottom: 1.75rem; }
+.pic > img { width: auto; height: 100%; max-width: 100%; object-fit: cover; object-position: 0 0; border-radius: .875rem; box-shadow: 0 0 0 1px rgb(27 27 31 / .08), 0 18px 44px rgb(30 45 90 / .15); }
+.pic .f { flex: none; align-self: flex-end; width: 460px; margin: 0 -100px; transform: scale(.66); transform-origin: 50% 100%; }
+.screen { position: relative; width: 100%; max-width: 22rem; height: 100%; border-radius: 1.125rem; background: linear-gradient(#dfe8f6, #f3f5fa); box-shadow: inset 0 0 0 1px #fff, 0 0 0 1px rgb(27 27 31 / .08), 0 18px 44px rgb(30 45 90 / .12); }
+.screen::before { content: ""; position: absolute; inset: 0 0 auto; height: 1.25rem; border-radius: 1.125rem 1.125rem 0 0; background: rgb(255 255 255 / .75); }
+.screen > img { position: absolute; right: .9rem; top: .2rem; width: .875rem; }
+.screen > div { position: absolute; font-size: .46rem; width: 19em; }
+.screen > :nth-of-type(1) { left: 4.5%; top: 14%; } .screen > :nth-of-type(2) { right: 4.5%; top: 14%; } .screen > :nth-of-type(3) { left: 4.5%; top: 56%; } .screen > :nth-of-type(4) { right: 4.5%; top: 56%; }
+@media (max-width: 60rem) { .steps { grid-template-columns: 1fr; gap: 4rem; } }
+
+/* What a group can hold */
+.hold { padding-top: 0; }
+.things { display: grid; grid-template-columns: repeat(6, 1fr); gap: 3.5rem 2rem; margin-top: 3.5rem; padding: 0; list-style: none; }
+.things li { grid-column: span 2; display: flex; flex-direction: column; justify-content: flex-end; }
+.things li:nth-child(-n+2) { grid-column: span 3; }
+.things .obj { position: relative; width: 19em; font-size: min(1.02rem, 1.48vw); margin-inline: auto; }
+.things li:nth-child(-n+2) .obj { font-size: min(1.55rem, 2.25vw); }
+.things .code { overflow: hidden; height: 13.6em; background: #fff; border-radius: .8em; box-shadow: 0 0 0 1px rgb(27 27 31 / .08), 0 1.4em 3em rgb(30 45 90 / .17); }
+.things .code img { width: 100%; }
+.things h3 { margin-top: 2.25rem; text-align: center; } .things li > p { color: var(--soft); text-align: center; }
+.song { display: flex; align-items: center; gap: 1.1em; padding: 1em 1.2em; }
+.song svg { flex: none; width: 7em; border-radius: .6em; }
+.song u { display: block; width: 8em; height: .3em; margin-top: 1.2em; border-radius: 1em; background: linear-gradient(90deg, #6b7180 42%, #dfe2e9 42%); }
+.song p { text-align: left; font-size: .9em; }
+@media (max-width: 40rem) {
+  .things { grid-template-columns: 1fr 1fr; gap: 2.75rem 1rem; } .things li, .things li:nth-child(-n+2) { grid-column: span 2; } .things li:nth-child(3), .things li:nth-child(4) { grid-column: span 1; }
+  .things .obj, .things li:nth-child(-n+2) .obj { font-size: min(4.4vw, 1.3rem); } .things li:nth-child(3) .obj, .things li:nth-child(4) .obj { font-size: min(2.2vw, .85rem); } .things h3 { margin-top: 1.5rem; }
+}
+
+/* The real app */
+.app { padding-block: 0; }
+.panel { overflow: hidden; border-radius: 2.5rem; padding: clamp(3rem, 6vw, 4.5rem) var(--s) clamp(2rem, 6vw, 4.5rem); text-align: center; background: radial-gradient(60% 40% at 50% 0, rgb(60 140 255 / .55), transparent), linear-gradient(#06309f, #0f56e0 32%, #4b9bff 58%, #bfdcff 80%, #fff 95%); color: #fff; box-shadow: 0 0 0 1px rgb(20 60 160 / .08), 0 30px 70px rgb(40 90 200 / .14); }
+.panel .lead { color: #fff; }
+.shot { width: min(50rem, 100%); margin: var(--m) auto 0; border-radius: .875rem; overflow: hidden; box-shadow: 0 0 0 1px rgb(10 30 90 / .14), 0 2px 6px rgb(10 30 90 / .14), 0 34px 80px rgb(10 40 130 / .36); }
+.shot img { width: 100%; }
+@media (max-width: 40rem) { .panel { border-radius: 2rem; padding-inline: 1rem; background: linear-gradient(#06309f, #0f56e0 48%, #4b9bff 66%, #bfdcff 84%, #fff 96%); } }
+@media (max-width: 52rem) { .start { margin-top: 0; } }
+
+/* Opening: the windows come out once. Plain CSS, so it runs without scripts. */
 @media (prefers-reduced-motion: no-preference) {
-  h1 { animation: focus .8s ease-out both; }
-  .lead { animation: rise .7s .45s var(--ease) both; }
-  .buttons { animation: rise .7s .6s var(--ease) both; }
-  .stage { animation: rise .8s .7s var(--ease) backwards; }
-  .stage .on .p { animation: shut 1s 1.35s var(--spring) backwards; }
-  .stage .on .p2 { animation-delay: 1.42s; } .stage .on .p3 { animation-delay: 1.49s; }
-  .stage .on .lid { animation: flat 1s 1.35s var(--spring) backwards; }
-  .stage .on .blue, .stage .on .back::after { animation: clear .5s 1.35s backwards; }
-  .touched .stage *, .touched .stage *::after { animation: none !important; }
-  .js .up { translate: 0 16px; transition: translate .8s var(--ease); }
-  .js .up.in { translate: 0 0; }
+  .out .win { animation: fly .9s .55s var(--spring) backwards; }
+  .out .win { animation-delay: calc(.4s + var(--late, 0s) * 2); }
+  .touched .stage li[style*="--p:0"] .f:not(.on) { animation: caught .42s .5s ease-out; }
+  .touched .win { animation: none; }
 }
-@keyframes focus { from { opacity: 0; filter: blur(14px); } }
-@keyframes rise { from { opacity: 0; transform: translateY(20px); } }
-@keyframes shut { from { transform: translate(var(--cx), 236px) rotate(var(--cr)) scale(.63); } }
-@keyframes flat { from { transform: perspective(1300px) rotateX(0deg); } }
-@keyframes clear { from { opacity: 0; } }
-@media (hover: hover) { .stage .f:not(.on):hover .p { transform: translate(var(--cx), 196px) rotate(var(--cr)) scale(.63); } }
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, ::before, ::after { transition: none !important; }
-  .btn:active { scale: 1; }
-}
+@keyframes caught { 35% { translate: 0 7px; } }
+@keyframes fly { from { opacity: 0; transform: translate(0, var(--dy, 0)) scale(.3); } }
+@media (hover: hover) { .stage .f:not(.on):hover .p { transform: translate(var(--cx), 176px) rotate(var(--cr)) scale(.72); } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } *, ::before, ::after { transition: none !important; } .btn:active { scale: 1; } }
 </style>
 </head>
 <body>
@@ -228,79 +341,58 @@ footer a { display: inline-block; padding-block: .7rem; }
 
 <main id="main">
 <div class="hero" id="top">
-  <h1><span>Your whole setup,</span> <span>back in place.</span></h1>
-  <p class="lead">Anchor keeps the windows you use together in one group. Close them all, and open them again later.</p>
+  <div class="scene">
+    <div class="air" aria-hidden="true"><div class="set"><div class="win a1"><img src="img/apps/chrome.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/chrome.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a2"><img src="img/apps/numbers.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/numbers.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a3"><img src="img/apps/vscode.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/vscode.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a4"><img src="img/apps/keynote.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/keynote.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a5"><img src="img/apps/photoshop.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/photoshop.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a6"><img src="img/apps/mail.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/mail.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a7"><img src="img/apps/calendar.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/calendar.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a8"><img src="img/apps/notes.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/notes.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a9"><img src="img/apps/messages.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/messages.webp" width="320" height="320" alt="" draggable="false"></div></div><div class="set out"><div class="win a1"><img src="img/apps/chrome.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/chrome.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a2"><img src="img/apps/numbers.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/numbers.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a3"><img src="img/apps/maps.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/maps.webp" width="320" height="320" alt="" draggable="false"><svg class="hand" viewBox="0 0 20 28"><path d="M2 1.500v20.300l4.900-4.700 3.100 7.400 3.700-1.600-3.100-7.200h6.700z" fill="#111" stroke="#fff" stroke-width="1.700" stroke-linejoin="round"/></svg></div><div class="win a4"><img src="img/apps/photos.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/photos.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a5"><img src="img/apps/capcut.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/capcut.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a6"><img src="img/apps/photoshop.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/photoshop.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a7"><img src="img/apps/calendar.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/calendar.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a8"><img src="img/apps/finder.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/finder.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a9"><img src="img/apps/preview.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/preview.webp" width="320" height="320" alt="" draggable="false"></div></div><div class="set"><div class="win a1"><img src="img/apps/chrome.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/chrome.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a2"><img src="img/apps/numbers.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/numbers.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a3"><img src="img/apps/music.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/music.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a4"><img src="img/apps/reminders.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/reminders.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a5"><img src="img/apps/photos.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/photos.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a6"><img src="img/apps/notes.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/notes.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a7"><img src="img/apps/mail.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/mail.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a8"><img src="img/apps/weather.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/weather.webp" width="320" height="320" alt="" draggable="false"></div><div class="win a9"><img src="img/apps/finder.webp" width="320" height="320" alt="" draggable="false"><img src="img/apps/finder.webp" width="320" height="320" alt="" draggable="false"></div></div></div>
+    <ul class="stage" aria-label="Three sample groups"><li style="--p:-1"><div class="f" style="--c1:#dcebd9;--c2:#f5d5cc;--c3:#7fb8f3;--c4:#a9d0f8"><span class="shade"></span><span class="back"></span><span class="p p1"></span><span class="p p2"></span><span class="p p3"></span>
+        <div class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span><svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <div class="tag"><span><b>Work</b><small>Closed</small></span><button class="act" type="button" aria-label="Open Work">Open</button></div></div></div></li><li style="--p:0"><div class="f on" style="--c1:#b9dcf4;--c2:#cfe6c4;--c3:#f3c777;--c4:#d9825f"><span class="shade"></span><span class="back"></span><span class="p p1"></span><span class="p p2"></span><span class="p p3"></span>
+        <div class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span><svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <div class="tag"><span><b>Trip</b><small>Open</small></span><button class="act" type="button" aria-label="Close Trip">Close</button></div></div></div></li><li style="--p:1"><div class="f" style="--c1:#fff0d2;--c2:#e2a65c;--c3:#a8d3b0;--c4:#7fb8f3"><span class="shade"></span><span class="back"></span><span class="p p1"></span><span class="p p2"></span><span class="p p3"></span>
+        <div class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span><svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <div class="tag"><span><b>Home</b><small>Closed</small></span><button class="act" type="button" aria-label="Open Home">Open</button></div></div></div></li></ul>
+  </div>
+  <div class="pick" role="group" aria-label="Sample group" hidden><button type="button" aria-pressed="false">Work</button><button type="button" aria-pressed="true">Trip</button><button type="button" aria-pressed="false">Home</button></div>
+  <h1><span class="full"><span>Close everything.</span> <span>Keep your place.</span></span><span class="clear off" aria-hidden="true"><span>Open it again.</span> <span>Right where it was.</span></span></h1>
+  <p class="lead">Anchor saves the windows you have open as a group. Close them together, and bring them back when you need them.</p>
   <div class="buttons">
     <a class="btn main" href="https://github.com/kyleooi443/Anchor">Get Anchor on GitHub</a>
     <a class="btn glass" href="#how">See how it works</a>
   </div>
-  <ul class="stage" aria-label="Three sample groups">
-    <li style="--p:-1">
-      <button class="f" type="button" aria-pressed="false" aria-label="Coding group">
-        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
-        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
-          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
-          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
-        </span>
-      </button>
-    </li><li style="--p:0">
-      <button class="f on" type="button" aria-pressed="true" aria-label="Design group">
-        <span class="shade"></span><span class="back"></span><span class="p p1"><span class="doc"><b>Harbour Film Nights: the brief</b><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p2"><img src="img/poster.webp" width="720" height="960" alt=""></span><span class="p p3"><img src="img/type.webp" width="720" height="960" alt=""></span>
-        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
-          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
-          <span class="tag"><span><b>Design</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
-        </span>
-      </button>
-    </li><li style="--p:1">
-      <button class="f" type="button" aria-pressed="false" aria-label="Online class group">
-        <span class="shade"></span><span class="back"></span><span class="p p1"><span class="doc"><b>My notes on the cell</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p2"><img src="img/class.webp" width="720" height="960" alt=""></span><span class="p p3"><span class="doc"><b>Week 4 quiz</b><i></i><i></i><i></i><i></i><i></i></span></span>
-        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
-          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
-          <span class="tag"><span><b>Online class</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
-        </span>
-      </button>
-    </li>
-  </ul>
 </div>
 
-<section id="how">
-  <div class="wrap">
-    <h2 class="mid up">Save it. Close it. Open it.</h2>
-    <ol class="steps"><li class="up"><div class="pic" role="img" aria-label="Three windows dropping into a folder called Coding"><div class="f on save" >
-        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
-        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
-          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
-          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
-        </span>
-      </div></div><h3>Save what’s open</h3><p>Choose Save Current Windows… from the anchor in the menu bar.</p></li><li class="up"><div class="pic" role="img" aria-label="The Coding folder, closed"><div class="f" >
-        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
-        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
-          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
-          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
-        </span>
-      </div></div><h3>Close it when you’re done</h3><p>Every window in the group closes. Anchor remembers them.</p></li><li class="up"><div class="pic" role="img" aria-label="The Coding folder, open again with the same windows"><div class="f on" >
-        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
-        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
-          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
-          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
-        </span>
-      </div></div><h3>Open it next time</h3><p>The same windows come back.</p></li></ol>
-  </div>
-</section>
+<section id="how"><div class="wrap">
+  <h2 class="mid">Save it. Close it. Open it.</h2>
+  <ol class="steps">
+    <li><div class="pic"><img src="img/save.webp" width="1164" height="1008" loading="lazy" alt="Anchor’s New Group window, with four windows ticked for a group named Trip"></div><h3>Save what’s open</h3><p>Click the anchor in the menu bar, then Save Current Windows… Untick what you don’t need.</p></li>
+    <li><div class="pic" role="img" aria-label="The Trip folder, closed, with its windows inside"><div class="f" style="--c1:#b9dcf4;--c2:#cfe6c4;--c3:#f3c777;--c4:#d9825f"><span class="shade"></span><span class="back"></span><span class="p p1"></span><span class="p p2"></span><span class="p p3"></span>
+        <div class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span><svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <div class="tag"><span><b>Trip</b><small>Closed</small></span></div></div></div></div><h3>Close it when you’re done</h3><p>The whole group closes. Anchor remembers what was there.</p></li>
+    <li><div class="pic" role="img" aria-label="A desktop with the four Trip windows open again"><div class="screen"><img src="img/icon.webp" width="32" height="32" alt=""><div><div class="w web"><header class="tabs"><i></i><i></i><i></i><span class=now><u style="--c:#7f8796"></u>Lisbon map</span><span><u style="--c:#a5abb8"></u>Hotel</span><span><u style="--c:#a5abb8"></u>Tram 28</span></header><div class="find"><svg viewBox="0 0 40 12"><path d="M7 2 3 6l4 4M15 2l4 4-4 4M34 3.200a4 4 0 1 0 1.200 3.500M35.300 1.500v2.600h-2.600"/></svg><span>hotel in alfama</span></div><div class="b map"><svg viewBox="0 0 190 124" preserveAspectRatio="xMidYMid slice"><path fill="#f1f1ef" d="M0 0h190v124H0z"/><path fill="#dde8d8" d="M126 14c12-6 32-6 38 2s2 20-8 24-26 2-32-6-6-16 2-20z"/><path fill="#e3e2df" d="M-19.1 -6.1L-14.4 -6.5L-12.9 1.3L-17.3 1.6zM-13.6 -6.6L-5.9 -7.2L-5.0 0.7L-12.1 1.2zM-17.1 4.2L-4.8 3.4L-5.0 12.7L-16.3 12.8zM-16.4 15.8L-12.3 15.8L-13.1 26.0L-16.8 25.9zM-11.6 15.8L-5.0 15.7L-6.4 26.1L-12.4 26.0zM-5.0 -17.8L6.1 -18.4L7.0 -10.7L-3.3 -9.9zM-3.1 -7.4L0.9 -7.7L1.6 0.4L-2.1 0.5zM1.5 -7.8L7.2 -8.2L7.6 0.2L2.2 0.4zM-2.1 3.3L3.5 3.2L3.2 12.8L-2.3 12.6zM4.1 3.1L7.7 3.0L7.3 13.0L3.8 12.8zM-2.5 15.8L1.1 15.9L-0.1 26.4L-3.8 26.2zM1.7 15.9L7.1 16.2L6.0 26.7L0.5 26.4zM-4.2 29.4L-0.3 29.6L-2.3 39.6L-6.3 39.6zM0.2 29.6L5.6 29.9L4.0 39.5L-1.7 39.6zM-6.8 42.5L-0.5 42.4L-2.4 50.8L-9.3 51.2zM0.1 42.4L3.5 42.4L1.8 50.5L-1.8 50.8zM-9.8 53.8L-2.9 53.3L-4.5 61.1L-11.9 61.5zM-2.2 53.3L1.4 53.1L0.2 60.8L-3.7 61.0zM-12.2 64.1L-5.1 63.7L-5.8 72.3L-13.5 72.3zM-4.4 63.6L-0.1 63.4L-0.5 72.3L-5.0 72.3zM-13.6 75.2L-0.6 75.2L0.1 85.4L-13.7 85.0zM-13.4 88.2L0.4 88.7L2.0 99.1L-12.3 98.7zM8.6 -18.6L18.2 -18.9L19.4 -11.0L9.5 -10.9zM9.8 -8.3L13.6 -8.3L14.2 0.4L10.2 0.2zM14.2 -8.3L19.7 -8.4L20.7 0.7L14.9 0.4zM10.2 3.2L20.8 3.7L21.2 14.1L9.9 13.1zM9.8 16.4L13.5 16.7L12.7 27.1L8.7 26.9zM14.2 16.8L21.2 17.4L21.0 27.6L13.4 27.2zM8.5 30.0L20.8 30.7L20.1 39.6L6.8 39.6zM6.5 42.3L19.8 42.3L18.8 50.1L4.9 50.4zM4.6 52.9L11.2 52.8L10.2 60.7L3.4 60.7zM12.1 52.8L18.5 52.6L17.7 60.7L11.1 60.7zM3.2 63.4L17.6 63.4L17.3 73.0L2.9 72.3zM2.9 75.4L8.0 75.6L8.6 86.0L3.6 85.6zM8.9 75.7L17.3 76.1L17.6 86.6L9.5 86.0zM20.9 -18.8L25.2 -18.7L26.8 -10.7L22.2 -11.0zM25.9 -18.7L32.6 -18.5L34.7 -10.2L27.6 -10.6zM22.6 -8.2L26.7 -7.9L28.0 1.4L23.6 0.9zM27.5 -7.9L35.1 -7.4L37.0 2.4L28.8 1.5zM23.8 4.1L37.3 5.6L38.4 16.1L24.3 14.5zM24.4 17.7L38.5 19.4L38.7 29.1L24.3 28.0zM24.2 30.9L30.4 31.4L29.7 40.0L23.5 39.8zM31.3 31.5L38.6 32.0L37.8 40.2L30.5 40.0zM23.2 42.4L31.9 42.6L30.7 50.4L22.3 50.1zM32.8 42.7L37.6 42.8L36.2 50.5L31.6 50.4zM22.0 52.7L35.9 53.1L34.4 61.8L21.2 60.8zM21.0 63.7L34.1 64.7L32.9 74.9L20.6 73.3zM20.5 76.5L25.1 77.1L25.1 87.6L20.9 87.0zM25.8 77.2L32.8 78.1L32.2 88.5L25.8 87.7zM35.9 -18.2L50.0 -17.1L52.4 -8.1L38.0 -9.9zM38.5 -6.9L46.1 -6.0L47.9 4.1L40.4 2.9zM47.0 -5.9L53.0 -5.1L54.7 5.2L48.8 4.3zM40.8 6.2L45.5 6.9L46.4 17.4L41.9 16.7zM46.3 7.1L55.0 8.4L55.6 18.8L47.2 17.5zM42.0 19.8L50.1 21.1L49.8 30.4L42.1 29.6zM51.0 21.2L55.7 21.9L55.1 31.0L50.6 30.5zM41.9 32.3L48.7 33.0L47.4 41.0L41.2 40.5zM49.5 33.1L54.9 33.7L53.2 41.5L48.2 41.1zM40.8 43.0L52.8 44.0L50.5 52.0L39.4 50.8zM38.9 53.4L44.1 54.0L42.2 63.1L37.4 62.2zM44.8 54.1L50.0 54.7L47.7 64.2L42.8 63.2zM37.0 65.2L47.2 67.2L45.5 77.7L35.7 75.4zM35.5 78.7L45.2 81.0L44.4 91.0L34.9 89.1zM53.5 -16.5L67.0 -14.5L68.6 -4.8L55.9 -7.5zM56.3 -4.4L69.0 -1.7L69.8 8.8L58.0 6.0zM58.2 9.2L63.5 10.5L63.7 20.6L58.8 19.6zM64.2 10.7L69.9 12.1L69.6 21.9L64.3 20.8zM58.7 22.5L69.5 24.9L68.2 33.2L58.0 31.5zM57.7 34.1L63.5 35.1L61.6 42.9L56.0 41.9zM64.1 35.2L67.8 35.8L65.6 43.5L62.2 43.0zM55.4 44.5L59.2 45.1L56.9 53.3L53.1 52.5zM59.8 45.2L65.1 46.1L62.7 54.7L57.4 53.5zM52.5 55.4L62.1 57.5L60.1 67.6L50.2 64.8zM49.8 68.0L54.1 69.2L52.7 79.7L48.0 78.5zM54.7 69.4L59.7 70.8L58.6 81.3L53.3 79.9zM70.0 -13.7L80.6 -11.0L81.5 -0.8L71.5 -4.0zM71.8 -0.8L77.4 1.1L78.0 11.5L72.5 9.8zM78.0 1.2L81.7 2.4L82.1 12.9L78.6 11.7zM72.6 12.9L82.2 16.0L81.9 25.2L72.3 22.8zM72.1 25.5L81.7 28.0L80.7 35.8L70.7 33.9zM70.3 36.4L76.5 37.6L74.8 45.4L68.2 44.1zM77.1 37.7L80.4 38.3L78.9 46.3L75.4 45.6zM67.7 46.8L72.3 47.7L70.3 56.6L65.3 55.4zM73.0 47.8L78.5 48.9L77.0 58.2L71.0 56.8zM64.9 58.4L69.3 59.5L67.6 69.7L62.9 68.5zM70.0 59.7L76.5 61.3L75.5 71.7L68.4 69.9zM62.6 71.7L67.1 72.9L66.3 83.3L61.5 82.2zM67.9 73.1L75.2 75.0L74.9 85.1L67.1 83.4zM83.2 -10.1L92.9 -6.9L94.2 3.6L84.0 0.2zM84.3 3.4L89.1 5.0L89.9 15.3L84.7 13.9zM89.7 5.3L94.5 6.8L95.6 16.8L90.5 15.4zM84.8 16.9L95.8 19.8L96.4 28.3L84.5 26.0zM84.5 28.6L91.0 29.9L90.5 37.7L83.5 36.5zM91.7 30.0L96.4 30.9L96.4 38.6L91.3 37.8zM83.3 39.0L90.5 40.2L89.5 48.4L81.9 47.0zM91.3 40.3L96.2 41.1L95.5 49.6L90.4 48.6zM81.6 49.8L95.3 52.4L94.3 62.4L80.1 59.1zM79.8 62.3L94.1 65.5L93.2 76.1L78.8 72.7zM95.7 -5.9L101.4 -4.4L103.2 6.1L97.0 4.6zM102.1 -4.2L107.8 -2.7L110.1 7.7L104.0 6.3zM97.5 7.8L110.5 10.9L112.5 20.2L98.6 17.7zM99.0 20.6L112.8 23.0L113.9 31.0L99.6 29.0zM99.7 31.6L114.0 33.5L114.1 41.4L99.7 39.3zM99.6 41.9L105.9 42.8L105.2 51.6L99.0 50.3zM106.8 42.9L114.0 44.0L113.1 53.1L106.0 51.7zM98.7 53.3L112.9 56.1L111.3 66.5L97.8 63.3zM97.5 66.5L105.0 68.4L103.7 78.7L96.6 77.1zM105.8 68.5L111.0 69.8L109.3 80.0L104.4 78.9zM111.2 -1.8L118.3 -0.4L120.6 9.9L113.5 8.6zM119.1 -0.2L125.5 1.0L127.9 11.1L121.4 10.0zM114.0 11.7L128.4 14.2L130.0 22.8L115.9 21.0zM116.2 23.6L130.3 25.4L130.7 33.1L117.4 31.6zM117.4 34.1L130.8 35.6L130.0 44.0L117.5 42.0zM117.3 44.7L129.7 46.7L127.9 56.6L116.4 53.9zM116.0 57.0L127.5 59.7L125.0 70.3L114.4 67.5zM113.9 70.7L124.5 73.5L122.2 83.2L112.2 80.9zM128.9 1.8L134.7 2.7L136.6 12.5L131.2 11.8zM135.5 2.8L142.1 3.9L143.4 13.4L137.3 12.6zM133.6 36.1L144.1 37.2L142.7 46.2L132.8 44.5zM132.5 47.4L142.3 49.2L140.2 59.5L130.6 57.3zM130.1 60.5L139.6 62.8L137.4 73.1L127.6 71.1zM144.9 4.4L148.9 4.9L150.1 14.1L146.3 13.8zM149.5 5.0L155.1 5.7L156.0 14.4L150.7 14.1zM146.6 37.6L150.6 37.9L149.5 47.2L145.2 46.6zM151.2 37.9L156.4 38.3L155.6 48.0L150.1 47.3zM144.8 49.7L155.2 51.2L154.0 61.7L142.7 60.1zM142.3 63.3L153.5 64.9L152.2 74.8L140.0 73.7zM157.7 5.8L163.1 6.0L164.3 14.4L158.5 14.6zM163.7 6.1L167.6 6.2L169.1 14.3L164.9 14.4zM158.8 17.1L169.4 16.9L170.7 24.6L159.3 24.9zM159.4 27.4L170.9 27.2L171.7 36.1L159.3 35.7zM159.3 38.6L163.3 38.7L162.8 48.6L158.5 48.3zM164.1 38.7L171.7 39.0L171.8 49.3L163.6 48.7zM158.3 51.5L166.0 52.1L165.2 62.6L157.0 62.1zM166.8 52.2L171.6 52.5L171.0 62.9L166.0 62.6zM156.8 65.2L161.5 65.5L160.3 75.1L155.4 75.1zM162.3 65.6L170.8 66.1L169.8 75.2L161.1 75.1zM170.5 6.1L183.2 5.6L185.5 13.4L172.0 14.2zM172.5 16.7L186.0 15.9L188.0 24.0L173.8 24.5zM174.2 27.2L180.4 27.0L181.3 36.2L175.0 36.1zM181.2 27.0L188.3 26.7L189.4 36.3L182.1 36.2zM175.1 39.2L179.8 39.3L179.9 49.6L175.2 49.4zM180.7 39.3L189.5 39.4L189.5 49.9L180.8 49.6zM175.1 52.7L189.4 53.2L188.3 63.1L174.5 63.1zM174.2 66.1L188.1 66.1L186.4 74.6L173.3 75.2zM186.6 5.4L193.7 4.9L196.0 12.6L189.0 13.1zM194.5 4.8L201.0 4.4L203.2 12.1L196.8 12.6zM189.5 15.7L203.7 14.7L205.1 23.4L191.4 23.8zM191.7 26.7L200.2 26.5L200.8 36.4L192.8 36.3zM201.0 26.4L205.4 26.3L205.7 36.5L201.6 36.4zM192.8 39.5L198.4 39.6L198.0 50.1L192.8 50.0zM199.2 39.6L205.7 39.7L204.7 50.2L198.7 50.1zM192.6 53.2L197.1 53.3L195.7 62.9L191.5 63.2zM197.8 53.3L204.5 53.3L202.5 62.6L196.4 62.9zM191.1 66.0L195.4 65.8L193.4 74.0L189.4 74.4zM196.1 65.7L202.1 65.4L199.6 73.4L194.0 73.9z"/><path fill="none" stroke="#dcdad4" stroke-width="4.4" d="M-22.9 53.7L-11.0 52.7L3.0 51.7L20.4 51.3L37.8 51.8L51.6 53.5L63.6 56.3L78.2 60.1L95.9 64.4L112.9 68.7L126.1 72.4L138.3 75.1L153.5 76.5L171.5 76.7L187.8 75.9L200.6 74.5L213.0 73.1M51.5 -18.3L53.1 -12.6L54.5 -6.4L55.8 0.2L56.7 7.2L57.3 14.1L57.5 20.8L57.2 27.0L56.7 32.7L55.7 37.9L54.5 42.9L53.1 48.0L51.6 53.5L50.1 59.4L48.7 65.9L47.5 72.7L46.5 79.7L45.9 86.5L45.5 93.0L45.6 98.9M127.1 -0.1L128.6 6.7L129.9 13.1L131.1 19.0L131.9 24.5L132.4 29.5L132.5 34.6L132.2 39.8L131.5 45.6L130.4 51.8L129.2 58.5L127.7 65.5L126.1 72.4L124.6 79.0L123.2 85.1L122.0 90.8L121.0 96.0L120.4 101.0L120.2 106.1"/><path fill="none" stroke="#fff" stroke-width="3.4" d="M-22.9 53.7L-11.0 52.7L3.0 51.7L20.4 51.3L37.8 51.8L51.6 53.5L63.6 56.3L78.2 60.1L95.9 64.4L112.9 68.7L126.1 72.4L138.3 75.1L153.5 76.5L171.5 76.7L187.8 75.9L200.6 74.5L213.0 73.1M51.5 -18.3L53.1 -12.6L54.5 -6.4L55.8 0.2L56.7 7.2L57.3 14.1L57.5 20.8L57.2 27.0L56.7 32.7L55.7 37.9L54.5 42.9L53.1 48.0L51.6 53.5L50.1 59.4L48.7 65.9L47.5 72.7L46.5 79.7L45.9 86.5L45.5 93.0L45.6 98.9M127.1 -0.1L128.6 6.7L129.9 13.1L131.1 19.0L131.9 24.5L132.4 29.5L132.5 34.6L132.2 39.8L131.5 45.6L130.4 51.8L129.2 58.5L127.7 65.5L126.1 72.4L124.6 79.0L123.2 85.1L122.0 90.8L121.0 96.0L120.4 101.0L120.2 106.1"/><path fill="#c6dbe8" d="M-5 101.9L0 101.0L8 99.5L16 98.1L24 96.7L32 95.3L40 94.0L48 92.7L56 91.6L64 90.5L72 89.5L80 88.7L88 87.9L96 87.3L104 86.8L112 86.4L120 86.1L128 85.9L136 85.8L144 85.8L152 85.9L160 86.1L168 86.3L176 86.6L184 86.9L192 87.2V135H-5z"/><path d="M1.5 61.9L19.4 62.0L35.9 63.3L48.7 65.9L51.6 53.5L63.6 56.3L78.2 60.1L80.0 47.9L97.1 51.3" fill="none" stroke="#fff" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M1.5 61.9L19.4 62.0L35.9 63.3L48.7 65.9L51.6 53.5L63.6 56.3L78.2 60.1L80.0 47.9L97.1 51.3" fill="none" stroke="#3a4252" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/><circle cx="1.5" cy="61.9" r="2.500" fill="#fff" stroke="#3a4252" stroke-width="1.500"/><path transform="translate(97.1 51.3) scale(.62)" d="M0 0c-7-8.500-10-12.500-10-18a10 10 0 0 1 20 0c0 5.500-3 9.500-10 18z" fill="#c8412f" stroke="#fff" stroke-width="1.600"/><circle cx="97.1" cy="40.1" r="2.100" fill="#fff"/><g font-size="4.600" font-weight="600" text-anchor="middle" stroke="#f6f6f4" stroke-width="1.600" paint-order="stroke" stroke-linejoin="round"><text x="145" y="28" fill="#64795a">Castle</text><text x="40" y="40" fill="#5f6370">BAIXA</text><text x="128" y="62" fill="#5f6370">ALFAMA</text></g><text x="150" y="104" font-size="4.600" font-style="italic" text-anchor="middle" fill="#56788f">Tagus</text></svg><div class="note"><b>Hotel in Alfama</b>12 to 16 May, 4 nights</div></div></div></div><div><div class="w"><header><i></i><i></i><i></i><span>Trip budget</span></header><div class="b sheet"><p class="cols"><small>1</small><span>Item</span><span>Cost</span></p><p><small>2</small><span>Flights</span><span>€184</span></p><p><small>3</small><span>Hotel, 4 nights</span><span>€380</span></p><p><small>4</small><span>Trams</span><span>€28</span></p><p><small>5</small><span>Food</span><span>€160</span></p><p class="sum"><small>6</small><span>Total</span><span>€752</span></p></div></div></div><div><div class="w"><header><i></i><i></i><i></i><span>Packing list</span></header><div class="b ticks"><b>Lisbon, 12 to 16 May</b><small>2 of 4 done</small><p class="done"><i></i>Passport</p><p class="done"><i></i>Phone charger</p><p class=""><i></i>Walking shoes</p><p class=""><i></i>Light jacket</p></div></div></div><div><div class="w"><header><i></i><i></i><i></i><span>Bookings</span></header><div class="b files"><p class="cols"><span>Name</span><span>Changed</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Boarding passes.pdf</span><span>8 May</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Hotel.pdf</span><span>2 Apr</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Insurance.pdf</span><span>2 Apr</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Tram pass.pdf</span><span>30 Mar</span></p><p><svg viewBox="0 0 16 16"><path fill="#8fa3bf" d="M1.500 4A1.500 1.500 0 0 1 3 2.500h3.200l1.500 1.700H13A1.500 1.500 0 0 1 14.500 5.700v6.300a1.500 1.500 0 0 1-1.500 1.500H3A1.500 1.500 0 0 1 1.500 12z"/></svg><span>Museums</span><span>28 Mar</span></p></div></div></div></div></div><h3>Open it next time</h3><p>The same windows come back to the same places.</p></li>
+  </ol>
+</div></section>
 
-<section class="app">
-  <div class="wrap panel">
-    <h2 class="up">Every group in one place</h2>
-    <p class="lead up">See what’s open and switch when you need to. It usually takes about 5 seconds, measured on one Mac.</p>
-    <div class="shot up"><picture><source media="(max-width: 40rem)" srcset="img/step-3-phone.webp" width="600" height="390"><img src="img/step-3.webp" width="820" height="560" loading="lazy" alt="Anchor’s window with three sample groups. Coding is open, with VS Code, a folder and a document."></picture></div>
-  </div>
-</section>
+<section class="hold"><div class="wrap">
+  <h2 class="mid">What a group can hold</h2>
+  <ul class="things">
+    <li><div class="obj" aria-hidden="true"><div class="w web"><header class="tabs"><i></i><i></i><i></i><span class=now><u style="--c:#7f8796"></u>Lisbon map</span><span><u style="--c:#a5abb8"></u>Hotel</span><span><u style="--c:#a5abb8"></u>Tram 28</span></header><div class="find"><svg viewBox="0 0 40 12"><path d="M7 2 3 6l4 4M15 2l4 4-4 4M34 3.200a4 4 0 1 0 1.200 3.500M35.300 1.500v2.600h-2.600"/></svg><span>hotel in alfama</span></div><div class="b map"><svg viewBox="0 0 190 124" preserveAspectRatio="xMidYMid slice"><path fill="#f1f1ef" d="M0 0h190v124H0z"/><path fill="#dde8d8" d="M126 14c12-6 32-6 38 2s2 20-8 24-26 2-32-6-6-16 2-20z"/><path fill="#e3e2df" d="M-19.1 -6.1L-14.4 -6.5L-12.9 1.3L-17.3 1.6zM-13.6 -6.6L-5.9 -7.2L-5.0 0.7L-12.1 1.2zM-17.1 4.2L-4.8 3.4L-5.0 12.7L-16.3 12.8zM-16.4 15.8L-12.3 15.8L-13.1 26.0L-16.8 25.9zM-11.6 15.8L-5.0 15.7L-6.4 26.1L-12.4 26.0zM-5.0 -17.8L6.1 -18.4L7.0 -10.7L-3.3 -9.9zM-3.1 -7.4L0.9 -7.7L1.6 0.4L-2.1 0.5zM1.5 -7.8L7.2 -8.2L7.6 0.2L2.2 0.4zM-2.1 3.3L3.5 3.2L3.2 12.8L-2.3 12.6zM4.1 3.1L7.7 3.0L7.3 13.0L3.8 12.8zM-2.5 15.8L1.1 15.9L-0.1 26.4L-3.8 26.2zM1.7 15.9L7.1 16.2L6.0 26.7L0.5 26.4zM-4.2 29.4L-0.3 29.6L-2.3 39.6L-6.3 39.6zM0.2 29.6L5.6 29.9L4.0 39.5L-1.7 39.6zM-6.8 42.5L-0.5 42.4L-2.4 50.8L-9.3 51.2zM0.1 42.4L3.5 42.4L1.8 50.5L-1.8 50.8zM-9.8 53.8L-2.9 53.3L-4.5 61.1L-11.9 61.5zM-2.2 53.3L1.4 53.1L0.2 60.8L-3.7 61.0zM-12.2 64.1L-5.1 63.7L-5.8 72.3L-13.5 72.3zM-4.4 63.6L-0.1 63.4L-0.5 72.3L-5.0 72.3zM-13.6 75.2L-0.6 75.2L0.1 85.4L-13.7 85.0zM-13.4 88.2L0.4 88.7L2.0 99.1L-12.3 98.7zM8.6 -18.6L18.2 -18.9L19.4 -11.0L9.5 -10.9zM9.8 -8.3L13.6 -8.3L14.2 0.4L10.2 0.2zM14.2 -8.3L19.7 -8.4L20.7 0.7L14.9 0.4zM10.2 3.2L20.8 3.7L21.2 14.1L9.9 13.1zM9.8 16.4L13.5 16.7L12.7 27.1L8.7 26.9zM14.2 16.8L21.2 17.4L21.0 27.6L13.4 27.2zM8.5 30.0L20.8 30.7L20.1 39.6L6.8 39.6zM6.5 42.3L19.8 42.3L18.8 50.1L4.9 50.4zM4.6 52.9L11.2 52.8L10.2 60.7L3.4 60.7zM12.1 52.8L18.5 52.6L17.7 60.7L11.1 60.7zM3.2 63.4L17.6 63.4L17.3 73.0L2.9 72.3zM2.9 75.4L8.0 75.6L8.6 86.0L3.6 85.6zM8.9 75.7L17.3 76.1L17.6 86.6L9.5 86.0zM20.9 -18.8L25.2 -18.7L26.8 -10.7L22.2 -11.0zM25.9 -18.7L32.6 -18.5L34.7 -10.2L27.6 -10.6zM22.6 -8.2L26.7 -7.9L28.0 1.4L23.6 0.9zM27.5 -7.9L35.1 -7.4L37.0 2.4L28.8 1.5zM23.8 4.1L37.3 5.6L38.4 16.1L24.3 14.5zM24.4 17.7L38.5 19.4L38.7 29.1L24.3 28.0zM24.2 30.9L30.4 31.4L29.7 40.0L23.5 39.8zM31.3 31.5L38.6 32.0L37.8 40.2L30.5 40.0zM23.2 42.4L31.9 42.6L30.7 50.4L22.3 50.1zM32.8 42.7L37.6 42.8L36.2 50.5L31.6 50.4zM22.0 52.7L35.9 53.1L34.4 61.8L21.2 60.8zM21.0 63.7L34.1 64.7L32.9 74.9L20.6 73.3zM20.5 76.5L25.1 77.1L25.1 87.6L20.9 87.0zM25.8 77.2L32.8 78.1L32.2 88.5L25.8 87.7zM35.9 -18.2L50.0 -17.1L52.4 -8.1L38.0 -9.9zM38.5 -6.9L46.1 -6.0L47.9 4.1L40.4 2.9zM47.0 -5.9L53.0 -5.1L54.7 5.2L48.8 4.3zM40.8 6.2L45.5 6.9L46.4 17.4L41.9 16.7zM46.3 7.1L55.0 8.4L55.6 18.8L47.2 17.5zM42.0 19.8L50.1 21.1L49.8 30.4L42.1 29.6zM51.0 21.2L55.7 21.9L55.1 31.0L50.6 30.5zM41.9 32.3L48.7 33.0L47.4 41.0L41.2 40.5zM49.5 33.1L54.9 33.7L53.2 41.5L48.2 41.1zM40.8 43.0L52.8 44.0L50.5 52.0L39.4 50.8zM38.9 53.4L44.1 54.0L42.2 63.1L37.4 62.2zM44.8 54.1L50.0 54.7L47.7 64.2L42.8 63.2zM37.0 65.2L47.2 67.2L45.5 77.7L35.7 75.4zM35.5 78.7L45.2 81.0L44.4 91.0L34.9 89.1zM53.5 -16.5L67.0 -14.5L68.6 -4.8L55.9 -7.5zM56.3 -4.4L69.0 -1.7L69.8 8.8L58.0 6.0zM58.2 9.2L63.5 10.5L63.7 20.6L58.8 19.6zM64.2 10.7L69.9 12.1L69.6 21.9L64.3 20.8zM58.7 22.5L69.5 24.9L68.2 33.2L58.0 31.5zM57.7 34.1L63.5 35.1L61.6 42.9L56.0 41.9zM64.1 35.2L67.8 35.8L65.6 43.5L62.2 43.0zM55.4 44.5L59.2 45.1L56.9 53.3L53.1 52.5zM59.8 45.2L65.1 46.1L62.7 54.7L57.4 53.5zM52.5 55.4L62.1 57.5L60.1 67.6L50.2 64.8zM49.8 68.0L54.1 69.2L52.7 79.7L48.0 78.5zM54.7 69.4L59.7 70.8L58.6 81.3L53.3 79.9zM70.0 -13.7L80.6 -11.0L81.5 -0.8L71.5 -4.0zM71.8 -0.8L77.4 1.1L78.0 11.5L72.5 9.8zM78.0 1.2L81.7 2.4L82.1 12.9L78.6 11.7zM72.6 12.9L82.2 16.0L81.9 25.2L72.3 22.8zM72.1 25.5L81.7 28.0L80.7 35.8L70.7 33.9zM70.3 36.4L76.5 37.6L74.8 45.4L68.2 44.1zM77.1 37.7L80.4 38.3L78.9 46.3L75.4 45.6zM67.7 46.8L72.3 47.7L70.3 56.6L65.3 55.4zM73.0 47.8L78.5 48.9L77.0 58.2L71.0 56.8zM64.9 58.4L69.3 59.5L67.6 69.7L62.9 68.5zM70.0 59.7L76.5 61.3L75.5 71.7L68.4 69.9zM62.6 71.7L67.1 72.9L66.3 83.3L61.5 82.2zM67.9 73.1L75.2 75.0L74.9 85.1L67.1 83.4zM83.2 -10.1L92.9 -6.9L94.2 3.6L84.0 0.2zM84.3 3.4L89.1 5.0L89.9 15.3L84.7 13.9zM89.7 5.3L94.5 6.8L95.6 16.8L90.5 15.4zM84.8 16.9L95.8 19.8L96.4 28.3L84.5 26.0zM84.5 28.6L91.0 29.9L90.5 37.7L83.5 36.5zM91.7 30.0L96.4 30.9L96.4 38.6L91.3 37.8zM83.3 39.0L90.5 40.2L89.5 48.4L81.9 47.0zM91.3 40.3L96.2 41.1L95.5 49.6L90.4 48.6zM81.6 49.8L95.3 52.4L94.3 62.4L80.1 59.1zM79.8 62.3L94.1 65.5L93.2 76.1L78.8 72.7zM95.7 -5.9L101.4 -4.4L103.2 6.1L97.0 4.6zM102.1 -4.2L107.8 -2.7L110.1 7.7L104.0 6.3zM97.5 7.8L110.5 10.9L112.5 20.2L98.6 17.7zM99.0 20.6L112.8 23.0L113.9 31.0L99.6 29.0zM99.7 31.6L114.0 33.5L114.1 41.4L99.7 39.3zM99.6 41.9L105.9 42.8L105.2 51.6L99.0 50.3zM106.8 42.9L114.0 44.0L113.1 53.1L106.0 51.7zM98.7 53.3L112.9 56.1L111.3 66.5L97.8 63.3zM97.5 66.5L105.0 68.4L103.7 78.7L96.6 77.1zM105.8 68.5L111.0 69.8L109.3 80.0L104.4 78.9zM111.2 -1.8L118.3 -0.4L120.6 9.9L113.5 8.6zM119.1 -0.2L125.5 1.0L127.9 11.1L121.4 10.0zM114.0 11.7L128.4 14.2L130.0 22.8L115.9 21.0zM116.2 23.6L130.3 25.4L130.7 33.1L117.4 31.6zM117.4 34.1L130.8 35.6L130.0 44.0L117.5 42.0zM117.3 44.7L129.7 46.7L127.9 56.6L116.4 53.9zM116.0 57.0L127.5 59.7L125.0 70.3L114.4 67.5zM113.9 70.7L124.5 73.5L122.2 83.2L112.2 80.9zM128.9 1.8L134.7 2.7L136.6 12.5L131.2 11.8zM135.5 2.8L142.1 3.9L143.4 13.4L137.3 12.6zM133.6 36.1L144.1 37.2L142.7 46.2L132.8 44.5zM132.5 47.4L142.3 49.2L140.2 59.5L130.6 57.3zM130.1 60.5L139.6 62.8L137.4 73.1L127.6 71.1zM144.9 4.4L148.9 4.9L150.1 14.1L146.3 13.8zM149.5 5.0L155.1 5.7L156.0 14.4L150.7 14.1zM146.6 37.6L150.6 37.9L149.5 47.2L145.2 46.6zM151.2 37.9L156.4 38.3L155.6 48.0L150.1 47.3zM144.8 49.7L155.2 51.2L154.0 61.7L142.7 60.1zM142.3 63.3L153.5 64.9L152.2 74.8L140.0 73.7zM157.7 5.8L163.1 6.0L164.3 14.4L158.5 14.6zM163.7 6.1L167.6 6.2L169.1 14.3L164.9 14.4zM158.8 17.1L169.4 16.9L170.7 24.6L159.3 24.9zM159.4 27.4L170.9 27.2L171.7 36.1L159.3 35.7zM159.3 38.6L163.3 38.7L162.8 48.6L158.5 48.3zM164.1 38.7L171.7 39.0L171.8 49.3L163.6 48.7zM158.3 51.5L166.0 52.1L165.2 62.6L157.0 62.1zM166.8 52.2L171.6 52.5L171.0 62.9L166.0 62.6zM156.8 65.2L161.5 65.5L160.3 75.1L155.4 75.1zM162.3 65.6L170.8 66.1L169.8 75.2L161.1 75.1zM170.5 6.1L183.2 5.6L185.5 13.4L172.0 14.2zM172.5 16.7L186.0 15.9L188.0 24.0L173.8 24.5zM174.2 27.2L180.4 27.0L181.3 36.2L175.0 36.1zM181.2 27.0L188.3 26.7L189.4 36.3L182.1 36.2zM175.1 39.2L179.8 39.3L179.9 49.6L175.2 49.4zM180.7 39.3L189.5 39.4L189.5 49.9L180.8 49.6zM175.1 52.7L189.4 53.2L188.3 63.1L174.5 63.1zM174.2 66.1L188.1 66.1L186.4 74.6L173.3 75.2zM186.6 5.4L193.7 4.9L196.0 12.6L189.0 13.1zM194.5 4.8L201.0 4.4L203.2 12.1L196.8 12.6zM189.5 15.7L203.7 14.7L205.1 23.4L191.4 23.8zM191.7 26.7L200.2 26.5L200.8 36.4L192.8 36.3zM201.0 26.4L205.4 26.3L205.7 36.5L201.6 36.4zM192.8 39.5L198.4 39.6L198.0 50.1L192.8 50.0zM199.2 39.6L205.7 39.7L204.7 50.2L198.7 50.1zM192.6 53.2L197.1 53.3L195.7 62.9L191.5 63.2zM197.8 53.3L204.5 53.3L202.5 62.6L196.4 62.9zM191.1 66.0L195.4 65.8L193.4 74.0L189.4 74.4zM196.1 65.7L202.1 65.4L199.6 73.4L194.0 73.9z"/><path fill="none" stroke="#dcdad4" stroke-width="4.4" d="M-22.9 53.7L-11.0 52.7L3.0 51.7L20.4 51.3L37.8 51.8L51.6 53.5L63.6 56.3L78.2 60.1L95.9 64.4L112.9 68.7L126.1 72.4L138.3 75.1L153.5 76.5L171.5 76.7L187.8 75.9L200.6 74.5L213.0 73.1M51.5 -18.3L53.1 -12.6L54.5 -6.4L55.8 0.2L56.7 7.2L57.3 14.1L57.5 20.8L57.2 27.0L56.7 32.7L55.7 37.9L54.5 42.9L53.1 48.0L51.6 53.5L50.1 59.4L48.7 65.9L47.5 72.7L46.5 79.7L45.9 86.5L45.5 93.0L45.6 98.9M127.1 -0.1L128.6 6.7L129.9 13.1L131.1 19.0L131.9 24.5L132.4 29.5L132.5 34.6L132.2 39.8L131.5 45.6L130.4 51.8L129.2 58.5L127.7 65.5L126.1 72.4L124.6 79.0L123.2 85.1L122.0 90.8L121.0 96.0L120.4 101.0L120.2 106.1"/><path fill="none" stroke="#fff" stroke-width="3.4" d="M-22.9 53.7L-11.0 52.7L3.0 51.7L20.4 51.3L37.8 51.8L51.6 53.5L63.6 56.3L78.2 60.1L95.9 64.4L112.9 68.7L126.1 72.4L138.3 75.1L153.5 76.5L171.5 76.7L187.8 75.9L200.6 74.5L213.0 73.1M51.5 -18.3L53.1 -12.6L54.5 -6.4L55.8 0.2L56.7 7.2L57.3 14.1L57.5 20.8L57.2 27.0L56.7 32.7L55.7 37.9L54.5 42.9L53.1 48.0L51.6 53.5L50.1 59.4L48.7 65.9L47.5 72.7L46.5 79.7L45.9 86.5L45.5 93.0L45.6 98.9M127.1 -0.1L128.6 6.7L129.9 13.1L131.1 19.0L131.9 24.5L132.4 29.5L132.5 34.6L132.2 39.8L131.5 45.6L130.4 51.8L129.2 58.5L127.7 65.5L126.1 72.4L124.6 79.0L123.2 85.1L122.0 90.8L121.0 96.0L120.4 101.0L120.2 106.1"/><path fill="#c6dbe8" d="M-5 101.9L0 101.0L8 99.5L16 98.1L24 96.7L32 95.3L40 94.0L48 92.7L56 91.6L64 90.5L72 89.5L80 88.7L88 87.9L96 87.3L104 86.8L112 86.4L120 86.1L128 85.9L136 85.8L144 85.8L152 85.9L160 86.1L168 86.3L176 86.6L184 86.9L192 87.2V135H-5z"/><path d="M1.5 61.9L19.4 62.0L35.9 63.3L48.7 65.9L51.6 53.5L63.6 56.3L78.2 60.1L80.0 47.9L97.1 51.3" fill="none" stroke="#fff" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/><path d="M1.5 61.9L19.4 62.0L35.9 63.3L48.7 65.9L51.6 53.5L63.6 56.3L78.2 60.1L80.0 47.9L97.1 51.3" fill="none" stroke="#3a4252" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/><circle cx="1.5" cy="61.9" r="2.500" fill="#fff" stroke="#3a4252" stroke-width="1.500"/><path transform="translate(97.1 51.3) scale(.62)" d="M0 0c-7-8.500-10-12.500-10-18a10 10 0 0 1 20 0c0 5.500-3 9.500-10 18z" fill="#c8412f" stroke="#fff" stroke-width="1.600"/><circle cx="97.1" cy="40.1" r="2.100" fill="#fff"/><g font-size="4.600" font-weight="600" text-anchor="middle" stroke="#f6f6f4" stroke-width="1.600" paint-order="stroke" stroke-linejoin="round"><text x="145" y="28" fill="#64795a">Castle</text><text x="40" y="40" fill="#5f6370">BAIXA</text><text x="128" y="62" fill="#5f6370">ALFAMA</text></g><text x="150" y="104" font-size="4.600" font-style="italic" text-anchor="middle" fill="#56788f">Tagus</text></svg><div class="note"><b>Hotel in Alfama</b>12 to 16 May, 4 nights</div></div></div><img class="badge" src="img/chrome.webp" width="192" height="192" alt=""></div><h3>Chrome windows</h3><p>With all their tabs</p></li>
+    <li><div class="obj" aria-hidden="true"><div class="code"><img src="img/project.webp" width="820" height="560" loading="lazy" alt=""></div><img class="badge" src="img/vscode.webp" width="192" height="192" alt=""></div><h3>Projects</h3><p>In VS Code or Terminal</p></li>
+    <li><div class="obj" aria-hidden="true"><div class="w"><header><i></i><i></i><i></i><span>Bookings</span></header><div class="b files"><p class="cols"><span>Name</span><span>Changed</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Boarding passes.pdf</span><span>8 May</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Hotel.pdf</span><span>2 Apr</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Insurance.pdf</span><span>2 Apr</span></p><p><svg viewBox="0 0 16 16"><path fill="#fff" stroke="#a3a8b5" d="M3.500 1.500h6l3 3v10h-9z"/><path stroke="#c3c7d0" d="M5.500 7.500h5M5.500 9.500h5M5.500 11.500h3"/></svg><span>Tram pass.pdf</span><span>30 Mar</span></p><p><svg viewBox="0 0 16 16"><path fill="#8fa3bf" d="M1.500 4A1.500 1.500 0 0 1 3 2.500h3.200l1.500 1.700H13A1.500 1.500 0 0 1 14.500 5.700v6.300a1.500 1.500 0 0 1-1.500 1.500H3A1.500 1.500 0 0 1 1.500 12z"/></svg><span>Museums</span><span>28 Mar</span></p></div></div></div><h3>Folders</h3></li>
+    <li><div class="obj" aria-hidden="true"><div class="w"><header><i></i><i></i><i></i><span>Packing list</span></header><div class="b ticks"><b>Lisbon, 12 to 16 May</b><small>2 of 4 done</small><p class="done"><i></i>Passport</p><p class="done"><i></i>Phone charger</p><p class=""><i></i>Walking shoes</p><p class=""><i></i>Light jacket</p></div></div></div><h3>Documents</h3></li>
+    <li><div class="obj" aria-hidden="true"><div class="w"><header><i></i><i></i><i></i><span>Music</span></header><div class="b song"><svg viewBox="0 0 70 70"><path fill="#2b3342" d="M0 0h70v70H0z"/><g fill="none" stroke="#fff" stroke-opacity=".5"><circle cx="35" cy="35" r="22"/><circle cx="35" cy="35" r="15"/><circle cx="35" cy="35" r="8"/></g><circle cx="35" cy="35" r="2" fill="#fff"/></svg><div><b>Slow Sunday</b><p>Kitchen songs</p><u></u></div></div></div></div><h3>Most other apps</h3></li>
+  </ul>
+</div></section>
+
+<section class="app"><div class="wrap panel">
+  <h2>Every group in one place</h2>
+  <p class="lead">See what’s open and switch when you need to. It usually takes about 5 seconds, measured on one Mac.</p>
+  <div class="shot"><picture><source media="(max-width: 40rem)" srcset="img/app-phone.webp" width="1164" height="640"><img src="img/app.webp" width="1600" height="940" loading="lazy" alt="Anchor’s window with three groups: Work, Trip and Home. Trip is open and lists Chrome with 3 tabs, Numbers, a folder and a document."></picture></div>
+</div></section>
 
 <section class="end">
   <div class="wrap big">
     <svg viewBox="0 0 104 52" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0C30 0 38 8 50 24C62 42 72 52 104 52H0Z"/></svg>
     <div class="start" id="start">
-      <h2><span class="under">Free<svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M1 6.5C18 3 34 2.4 52 4.2S84 7 99 3" fill="none" stroke="#f2a71b" stroke-width="3.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg></span>, and you build it yourself</h2>
+      <h2>Free, and you build it yourself for now</h2>
       <ol class="todo">
         <li><h3>Get the tools</h3><p>Install Rust, Node and Google Chrome.</p></li>
         <li><h3>Build Anchor</h3><p>There’s no download yet, so paste a few commands from GitHub into Terminal.</p></li>
@@ -338,24 +430,82 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && menu.open) { closeMenu(); menu.querySelector('summary').focus(); }
 });
 
-const seen = new IntersectionObserver(items => items.forEach(i => {
-  if (i.isIntersecting) { i.target.classList.add('in'); seen.unobserve(i.target); }
-}), { rootMargin: '0px 0px -8% 0px' });
-document.querySelectorAll('.up').forEach(el => seen.observe(el));
-
-// Picking a folder brings it to the middle and opens it. The others close, as groups do in Anchor.
-const spots = [...document.querySelectorAll('.stage li')];
-spots.forEach((spot, i) => spot.firstElementChild.addEventListener('click', () => {
+// One click closes the open group, or opens another one. The icons fly in and out of the folder.
+const spots = [...document.querySelectorAll('.stage li:not(.far)')], sets = [...document.querySelectorAll('.set')];
+const lines = document.querySelectorAll('h1 > span'), stage = document.querySelector('.stage'), picks = [...document.querySelectorAll('.pick button')];
+const aim = () => {
+  const home = stage.getBoundingClientRect(), x = home.left + home.width / 2, y = home.top + spots[0].offsetHeight * .72;
+  const top = document.querySelector('.air').getBoundingClientRect().top;
+  document.querySelectorAll('.win').forEach(w => w.style.setProperty('--dy', `${y - top - w.offsetTop - w.offsetHeight * .13}px`));
+};
+const show = (i, open) => {
   root.classList.add('touched');
-  const open = spot.style.getPropertyValue('--p') !== '0' || !spot.firstElementChild.classList.contains('on');
-  spots.forEach((other, j) => {
-    const p = (j - i + 4) % 3 - 1;
-    other.setAttribute('style', `--p:${p}`);
-    const on = other === spot && open;
-    other.firstElementChild.classList.toggle('on', on);
-    other.firstElementChild.setAttribute('aria-pressed', on);
+  spots.forEach((spot, j) => {
+    const on = open && j === i, f = spot.firstElementChild, act = f.querySelector('.act'), name = f.querySelector('b').textContent;
+    spot.setAttribute('style', `--p:${(j - i + 4) % 3 - 1}`);
+    f.classList.toggle('on', on);
+    f.querySelector('small').textContent = on ? 'Open' : 'Closed';
+    act.textContent = on ? 'Close' : 'Open';
+    act.setAttribute('aria-label', `${act.textContent} ${name}`);
+    sets[j].classList.toggle('out', on);
+    picks[j].setAttribute('aria-pressed', j === i);
   });
-}));
+  lines.forEach((line, k) => { line.classList.toggle('off', open === !!k); line.setAttribute('aria-hidden', open === !!k); });
+};
+spots.forEach((spot, i) => spot.querySelector('.act').addEventListener('click', () => show(i, !spot.firstElementChild.classList.contains('on'))));
+picks.forEach((pick, i) => pick.addEventListener('click', () => show(i, true)));
+document.querySelector('.pick').hidden = false;
+// Every icon has weight. It hangs from its top edge, trails behind the pointer, and swings when it stops.
+// Drag one and let go: it returns to its place. The loop only runs while something is still moving.
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const hero = document.querySelector('.hero');
+const items = [...document.querySelectorAll('.win')].map(el => ({ el, deep: +getComputedStyle(el).getPropertyValue('--deep'), x: 0, y: 0, vx: 0, vy: 0, a: 0, va: 0, gx: 0, gy: 0 }));
+let mx = 0, my = 0, near = 0, held = null, last = 0;
+const place = i => { i.el.style.translate = `${i.x.toFixed(2)}px ${i.y.toFixed(2)}px`; i.el.style.rotate = `${i.a.toFixed(3)}deg`; };
+const tick = now => {
+  const dt = Math.min((now - last) / 1000, .032); last = now;
+  let busy = false;
+  for (const i of items) {
+    const mine = held === i, out = i.el.parentNode.classList.contains('out');
+    const tx = mine ? i.gx : out ? -mx * i.deep : 0, ty = mine ? i.gy : out ? -my * i.deep * .6 + near * 10 : 0;
+    const pull = mine ? 420 : 70, drag = mine ? 34 : 11;
+    i.vx += ((tx - i.x) * pull - i.vx * drag) * dt; i.vy += ((ty - i.y) * pull - i.vy * drag) * dt;
+    i.x += i.vx * dt; i.y += i.vy * dt;
+    const lean = Math.max(-13, Math.min(13, i.vx * .016));
+    i.va += ((lean - i.a) * 110 - i.va * 9) * dt; i.a += i.va * dt;
+    place(i);
+    if (mine || Math.abs(tx - i.x) + Math.abs(ty - i.y) + Math.abs(i.vx) + Math.abs(i.vy) + Math.abs(i.a) + Math.abs(i.va) > .15) busy = true;
+  }
+  if (busy) requestAnimationFrame(tick); else last = 0;
+};
+const wake = () => { if (!last && !calm.matches) { last = performance.now(); requestAnimationFrame(tick); } };
+for (const i of items) {
+  let sx, sy;
+  i.el.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch' || e.button) return;   // on touch screens a finger scrolls the page
+    e.preventDefault(); held = i; sx = e.clientX - i.x; sy = e.clientY - i.y; i.gx = i.x; i.gy = i.y;
+    i.el.classList.add('held'); i.el.setPointerCapture(e.pointerId); wake();
+  });
+  i.el.addEventListener('pointermove', e => {
+    if (held !== i) return;
+    i.gx = e.clientX - sx; i.gy = e.clientY - sy;
+    if (calm.matches) { i.x = i.gx; i.y = i.gy; place(i); }
+  });
+  i.el.addEventListener('lostpointercapture', () => {
+    held = null; i.el.classList.remove('held'); 
+    if (calm.matches) { i.x = i.y = 0; place(i); } else wake();
+  });
+}
+if (matchMedia('(hover: hover)').matches) {
+  hero.addEventListener('pointermove', e => { mx = e.clientX / innerWidth * 2 - 1; my = e.clientY / innerHeight * 2 - 1; wake(); });
+  spots.forEach(spot => { const act = spot.querySelector('.act');
+    act.addEventListener('pointerenter', () => { near = 1; wake(); }); act.addEventListener('pointerleave', () => { near = 0; wake(); }); });
+  // Once, after the opening: the pointer drags one icon the last stretch to its place.
+  if (!calm.matches && innerWidth > 1024) { const map = items.find(i => i.el.querySelector('.hand')); map.x = 70; map.y = 64; place(map); setTimeout(wake, 900); }
+}
+aim();
+addEventListener('resize', aim);
+addEventListener('load', aim);
 </script>
 </body>
 </html>
