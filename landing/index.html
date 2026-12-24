@@ -234,11 +234,13 @@ h2 { font-size: clamp(2rem, 4.6vw, 3rem); line-height: 1.08; letter-spacing: -.0
 
 /* The real app */
 .app { padding-block: 0; }
-.panel { overflow: hidden; border-radius: 2.5rem; padding: clamp(3rem, 6vw, 4.5rem) var(--s) clamp(2rem, 6vw, 4.5rem); text-align: center; background: radial-gradient(60% 40% at 50% 0, rgb(60 140 255 / .55), transparent), linear-gradient(#06309f, #0f56e0 32%, #4b9bff 58%, #bfdcff 80%, #fff 95%); color: #fff; box-shadow: 0 0 0 1px rgb(20 60 160 / .08), 0 30px 70px rgb(40 90 200 / .14); }
+.panel { overflow: hidden; border-radius: 2.5rem; --glow: 92%; padding: clamp(3rem, 6vw, 4.5rem) var(--s) 0; text-align: center; background: radial-gradient(60% 40% at 50% 0, rgb(60 140 255 / .55), transparent), radial-gradient(76% var(--glow) at 50% 100%, #fff 30%, rgb(240 246 255 / .96) 40%, rgb(212 230 255 / .85) 50%, rgb(178 211 255 / .66) 60%, rgb(144 190 255 / .44) 70%, rgb(116 171 255 / .23) 80%, rgb(94 156 255 / .08) 90%, rgb(80 146 255 / 0)), linear-gradient(#06309f, #0a43c0 25%, #0f56e0 50%, #1f6bee 75%, #2f7df5); color: #fff; box-shadow: 0 0 0 1px rgb(20 60 160 / .08), 0 30px 70px rgb(40 90 200 / .14); }
 .panel .lead { color: #fff; }
 .shot { width: min(50rem, 100%); margin: var(--m) auto 0; border-radius: .875rem; overflow: hidden; box-shadow: 0 0 0 1px rgb(10 30 90 / .14), 0 2px 6px rgb(10 30 90 / .14), 0 34px 80px rgb(10 40 130 / .36); }
 .shot img { width: 100%; }
-@media (max-width: 40rem) { .panel { border-radius: 2rem; padding-inline: 1rem; background: linear-gradient(#06309f, #0f56e0 48%, #4b9bff 66%, #bfdcff 84%, #fff 96%); } }
+/* Turned to the side, and larger than the box, so the lower part runs off the bottom edge. */
+.shot { width: 94%; margin: 3.5rem auto -19% 1%; box-shadow: 0 0 0 1px rgb(10 60 180 / .1), 0 20px 60px rgb(20 90 230 / .28); transform: perspective(1800px) rotateX(10deg) rotateY(-18deg) rotateZ(3deg); }
+@media (max-width: 40rem) { .panel { border-radius: 2rem; padding-inline: 1rem; --glow: 58%; } .shot { width: 103%; margin: var(--m) 0 -20% -3.5%; transform: perspective(900px) rotateX(7deg) rotateY(-12deg) rotateZ(2deg); } }
 @media (max-width: 52rem) { .start { margin-top: 0; } }
 
 /* Opening: the windows come out once. Plain CSS, so it runs without scripts. */
