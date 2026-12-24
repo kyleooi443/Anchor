@@ -1,47 +1,61 @@
-# Anchor
+<p align="center"><img src="header.png" alt="Anchor" width="640"></p>
 
-Save the windows you have open as a group, then open or close the whole group from the menu bar (Mac) or tray (Windows).
+Anchor saves the windows you have open as a group. Open the whole group in one click when you need it, and close it when you're done to free up memory.
 
-Free and open source. It works on Mac. **The Windows version is written but has not been run yet**, so expect problems there.
+I made it because designing, coding and online classes each need different apps, tabs and folders.
 
-## Run it from source
+A group can hold:
 
-You need [Rust](https://rustup.rs), Node and Google Chrome.
+- Chrome windows with their tabs
+- VS Code projects
+- Terminal and Finder folders
+- documents and most other apps
 
-### Mac
+**Mac works. Windows is written but untested**, so if you try it there, please [tell me what breaks](https://github.com/kyleooi443/Anchor/issues).
 
-1. In the `app` folder, run `npm install`, then `npm run tauri build -- --debug --bundles app`.
-2. Open `app/src-tauri/target/debug/bundle/macos/Anchor.app`.
-3. Follow the steps it shows: allow it to arrange windows, and choose Allow when macOS asks about Chrome and Finder. A new build has to be allowed again: remove the old Anchor from the list in System Settings, then add the new one.
+## Install
 
-No Chrome extension is needed.
+There's no download yet. You need [Rust](https://rustup.rs), [Node](https://nodejs.org) and Chrome.
 
-### Windows
+```bash
+git clone https://github.com/kyleooi443/Anchor.git
+cd Anchor/app
+npm install
+```
 
-1. In the `app` folder, run `npm install`, then `npm run tauri dev`.
-2. In Chrome, open `chrome://extensions`, turn on Developer mode, choose Load unpacked and pick the `extension` folder. It connects within 30 seconds.
+**Mac**
 
-The first run adds a registry key under `HKCU\Software\Google\Chrome\NativeMessagingHosts` that tells Chrome how to reach the app.
+```bash
+npm run tauri build -- --debug --bundles app
+open src-tauri/target/debug/bundle/macos/Anchor.app
+```
 
-## Use it
+Anchor then asks for permission to move windows and use Chrome. If you rebuild it, remove Anchor from that permission list and add it again.
 
-1. Open the windows for one kind of work.
-2. Choose Save Current Windows, untick anything else, and name the group. Add Window adds what is not open now: a Chrome window with the addresses you type, an app, a folder or a document.
-3. Open and Close are in the menu. Turn on "Close other groups when this opens" in a group to switch in one step.
-4. To change or delete a group, select it and choose Edit. Deleting a group leaves its windows open.
+**Windows**
 
-## Limits
+```bash
+npm run tauri dev
+```
 
-- One desktop, no full-screen windows, one Chrome profile, no incognito.
-- Tabs are saved only for Google Chrome, not for other browsers.
-- Update from Current Windows replaces every row in the group, including the ones added by hand.
-- Unsaved work, form input, scroll position and running commands are not restored.
-- Windows: after restarting this app, it no longer knows which Terminal, Explorer and document windows belong to a group.
+Then open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick the `extension` folder.
 
-## Tests
+## Use
 
-`cargo test --lib` in `app/src-tauri`, and `node --test` in `app`.
+1. Open the windows you want together.
+2. Click the anchor in the menu bar (the tray on Windows), then **Save Current Windows…**
+3. Untick what you don't need and give the group a name.
 
-## License
+Your groups are now in that menu, ready to open or close.
 
-[MIT](LICENSE)
+## Good to know
+
+- Anchor reopens windows, not unsaved work. Save first.
+- It only sees the current desktop, and skips full-screen windows.
+- Tabs are saved for Chrome only.
+
+## Contributing
+
+Bug reports and pull requests are welcome, especially from Windows users. Run the tests with `cargo test --lib` in `app/src-tauri` and `node --test` in `app`.
+
+[MIT license](LICENSE)
