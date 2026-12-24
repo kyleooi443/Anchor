@@ -10,17 +10,17 @@
 <meta property="og:description" content="Save the windows you have open as a group. Close them together, and open them again later. Free and open source.">
 <meta property="og:url" content="https://anchor-groups.vercel.app/">
 <meta property="og:image" content="https://anchor-groups.vercel.app/img/share.jpg">
-<meta property="og:image:alt" content="The headline Your whole setup, back in place, above a fan of five windows">
+<meta property="og:image:alt" content="The headline Your whole setup, back in place, above three glass folders of windows">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#f7f8fa">
 <link rel="icon" type="image/png" href="img/favicon.png">
 <script>document.documentElement.classList.add('js')</script>
 <style>
 :root {
-  --bg: #f7f8fa; --text: #1b1b1f; --soft: #55575f; --quiet: #e7e9ee;
+  --bg: #f5f6f8; --text: #1b1b1f; --soft: #55575f; --quiet: #e4e6eb;
   --open: #0068d6;   /* means one thing: this group is open */
-  --s: 1.25rem; --m: 3rem; --l: clamp(4.5rem, 8vw, 6rem);
-  --spring: cubic-bezier(.2, 1.25, .4, 1);
+  --s: 1.25rem; --m: 3rem; --l: clamp(4.5rem, 9vw, 7rem);
+  --spring: cubic-bezier(.22, 1.18, .36, 1); --ease: cubic-bezier(.2, .8, .2, 1);
 }
 *, ::before, ::after { box-sizing: border-box; }
 * { margin: 0; }
@@ -28,27 +28,23 @@ html { scroll-behavior: smooth; scroll-padding-top: 5.5rem; -webkit-text-size-ad
 body {
   background: var(--bg); color: var(--text); font-size: 1rem; line-height: 1.47;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
+  -webkit-font-smoothing: antialiased; overflow-x: clip;
 }
 img { display: block; max-width: 100%; height: auto; }
 a { color: inherit; }
 :focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
 .wrap { width: min(66rem, 100% - 2 * var(--s)); margin-inline: auto; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: var(--s); top: -5rem; z-index: 30; padding: .75rem 1.25rem; border-radius: 99rem; background: var(--text); color: #fff; }
 .skip:focus { top: .75rem; }
 
 /* Top bar */
 .top { position: absolute; inset: .75rem 0 auto; z-index: 20; }
 .js .top { position: fixed; }
-.bar {
-  display: flex; align-items: center; justify-content: space-between; min-height: 3.5rem;
-  border-radius: 1.25rem; transition: background .25s, box-shadow .25s, padding .25s;
-}
+.bar { display: flex; align-items: center; justify-content: space-between; min-height: 3.5rem; border-radius: 1.25rem; transition: background .25s, box-shadow .25s, padding .25s; }
 .scrolled .bar {
-  padding-inline: .75rem; background: rgb(247 248 250 / .88);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6);
-  box-shadow: 0 0 0 1px rgb(27 27 31 / .06), 0 8px 24px rgb(27 27 31 / .08);
+  padding-inline: .75rem; background: rgb(247 248 250 / .82);
+  -webkit-backdrop-filter: blur(24px) saturate(1.7); backdrop-filter: blur(24px) saturate(1.7);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .6), 0 0 0 1px rgb(27 27 31 / .06), 0 10px 30px rgb(27 27 31 / .08);
 }
 .logo { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; font-weight: 650; text-decoration: none; }
 .links { display: flex; gap: .25rem; }
@@ -60,104 +56,150 @@ a { color: inherit; }
 .menu nav { position: absolute; right: 0; top: 3.25rem; width: 12.5rem; padding: .375rem; border-radius: 1.125rem; background: #fff; box-shadow: 0 0 0 1px rgb(27 27 31 / .06), 0 16px 40px rgb(27 27 31 / .16); }
 @media (max-width: 40rem) { .links { display: none; } .menu { display: block; } }
 
-/* First screen */
-.hero {
-  position: relative; isolation: isolate; overflow-x: clip; min-height: 100vh; min-height: 100svh;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 5.5rem var(--s) var(--m); text-align: center;
-}
-.glow { position: absolute; inset: 0; z-index: -1; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); translate: calc(var(--mx, 0) * -10px) calc(var(--my, 0) * -10px);
-  background:
-    radial-gradient(min(38rem, 60vw) 30rem at 22% 40%, rgb(64 140 255 / .11), transparent 70%),
-    radial-gradient(min(34rem, 60vw) 28rem at 80% 30%, rgb(110 120 255 / .08), transparent 70%),
-    radial-gradient(min(44rem, 80vw) 22rem at 52% 72%, rgb(70 190 230 / .09), transparent 70%);
-}
-h1 { font-size: clamp(1.75rem, min(9vw, 11.5svh), 5.5rem); font-weight: 700; line-height: 1.08; letter-spacing: -.042em; }
-h1 .line { display: block; white-space: nowrap; }
-.win {
-  display: inline-block; position: relative; padding: .17em .07em .07em; margin-inline: .022em;
-  line-height: .98; letter-spacing: 0; border-radius: .13em; background: #fff;
-  box-shadow: 0 0 0 1px rgb(27 27 31 / .08), 0 .04em .1em rgb(27 27 31 / .08), 0 .14em .34em rgb(27 27 31 / .1);
-}
-.win::before { content: ""; position: absolute; left: .085em; top: .08em; width: .085em; height: .085em; border-radius: 50%; background: var(--open); }
-.lead { max-width: 37em; margin-top: var(--s); font-size: clamp(1rem, 1.6vw, 1.1875rem); color: var(--soft); text-wrap: balance; }
+/* Type and buttons */
+h1 { font-size: clamp(2.25rem, min(10.4vw, 11svh), 5.5rem); font-weight: 700; line-height: 1.03; letter-spacing: -.045em; }
+h1 span { display: block; white-space: nowrap; }
+h2 { font-size: clamp(2rem, 5.2vw, 3.25rem); font-weight: 700; line-height: 1.07; letter-spacing: -.038em; text-wrap: balance; }
+h3 { font-size: 1.25rem; font-weight: 650; line-height: 1.3; letter-spacing: -.014em; }
+.lead { max-width: 31em; margin: var(--s) auto 0; font-size: clamp(1.0625rem, 1.6vw, 1.1875rem); color: var(--soft); text-wrap: balance; }
 .buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; margin-top: var(--s); }
-.btn {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 3.125rem; padding: .625rem 1.5rem;
-  border-radius: 99rem; font-weight: 600; text-decoration: none; transition: scale .25s var(--spring), background .2s;
-}
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 3.125rem; padding: .625rem 1.5rem; border-radius: 99rem; font-weight: 600; text-decoration: none; transition: scale .25s var(--spring), background .2s; }
 .btn:active { scale: .96; }
-.main { background: var(--text); color: #fff; }
-.main:hover { background: #34343b; }
-.glass { background: rgb(255 255 255 / .6); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: inset 0 0 0 1px rgb(27 27 31 / .1); }
-.glass:hover { background: rgb(255 255 255 / .9); }
+.main { background: linear-gradient(#34343b, #1b1b1f); color: #fff; box-shadow: inset 0 1px rgb(255 255 255 / .18), 0 8px 20px rgb(27 27 31 / .2); }
+.main:hover { background: linear-gradient(#43434b, #26262b); }
+.glass { background: rgb(255 255 255 / .65); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); box-shadow: inset 0 0 0 1px #fff, 0 0 0 1px rgb(27 27 31 / .08), 0 8px 20px rgb(27 27 31 / .06); }
+.glass:hover { background: #fff; }
 
-.fan {
-  --w: clamp(8rem, min(24vw, 26svh), 15rem); --step: calc(var(--w) * .74);
-  display: grid; justify-items: center; margin-top: var(--m); padding: 0 0 calc(var(--w) * .16);
-  list-style: none; translate: calc(var(--mx, 0) * 8px) calc(var(--my, 0) * 6px);
+/* A folder is drawn at 460 by 420 and scaled by --k. .on opens it. */
+.f {
+  --k: 1; display: block; position: relative; width: 460px; height: 420px; padding: 0; border: 0; background: none;
+  font: inherit; color: var(--text); text-align: left; -webkit-tap-highlight-color: transparent;
 }
-.fan li {
-  grid-area: 1 / 1; width: var(--w); aspect-ratio: 3 / 4; z-index: calc(3 - var(--a));
-  border: 4px solid #fff; border-radius: 1.125rem; overflow: hidden; background: #fff;
-  box-shadow: 0 2px 6px rgb(27 27 31 / .08), 0 18px 44px rgb(27 27 31 / .16);
-  transform: translate(calc(var(--i) * var(--step)), calc(var(--a) * var(--a) * var(--w) * .055)) rotate(calc(var(--i) * 6deg)) scale(calc(1 - var(--a) * .06));
+.f > *, .lid > * { position: absolute; }
+button.f { cursor: pointer; border-radius: 36px; }
+button.f:focus-visible { outline-offset: 10px; }
+.shade { left: 34px; right: 34px; bottom: -6px; height: 60px; border-radius: 50%; background: rgb(38 46 66 / .5); filter: blur(22px); transition: background .5s; }
+.shade::after { content: ""; position: absolute; inset: -150px -40px -46px; border-radius: 50%; background: rgb(60 74 110 / .13); filter: blur(30px); transition: background .5s; }
+.on .shade { background: rgb(6 60 160 / .55); }
+.on .shade::after { background: rgb(30 110 255 / .3); }
+.back { inset: 88px 17px 10px; border-radius: 36px; background: linear-gradient(#cdd3de, #b3bac8); box-shadow: inset 0 1.5px rgb(255 255 255 / .7), inset 0 0 0 1px rgb(255 255 255 / .2), inset 0 -60px 60px rgb(40 50 80 / .16); overflow: hidden; }
+.back::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#1763e6, #0a3f9f); box-shadow: inset 0 1.5px rgb(255 255 255 / .45), inset 0 -60px 60px rgb(0 18 70 / .3); border-radius: inherit; opacity: 0; transition: opacity .5s; }
+.on .back::after { opacity: 1; }
+.p {
+  left: 0; top: 0; width: 190px; height: 253px; border: 4px solid #fff; border-radius: 17px; overflow: hidden; background: #fff; transform-origin: 0 0;
+  box-shadow: 0 1px 2px rgb(15 25 55 / .14), 0 12px 28px rgb(15 25 55 / .2);
+  transform: translate(var(--cx), 236px) rotate(var(--cr)) scale(.63); transition: transform .75s var(--spring);
 }
-.fan img { width: 100%; height: 100%; object-fit: cover; border-radius: .875rem; }
-@media (max-width: 40rem) { .fan { --w: min(41vw, 28svh, 13rem); --step: calc(var(--w) * .4); } }
+.p1 { --cx: 82px; --cr: -2deg; --x: 24px; --y: 78px; --r: -11deg; }
+.p2 { --cx: 166px; --cr: 1deg; --x: 128px; --y: 10px; --r: -2deg; }
+.p3 { --cx: 250px; --cr: 3deg; --x: 268px; --y: 50px; --r: 10deg; }
+.on .p { transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+.on .p2 { transition-delay: .05s; } .on .p3 { transition-delay: .1s; }
+.save .p1 { --x: 6px; --y: 22px; --r: -18deg; } .save .p2 { --x: 140px; --y: -58px; --r: 3deg; } .save .p3 { --x: 284px; --y: 0px; --r: 17deg; }
+.p img { width: 100%; height: 100%; object-fit: cover; object-position: 0 0; border-radius: 13px; }
+.doc { display: block; padding: 18px 16px; }
+.doc b { display: block; margin-bottom: 18px; font-size: 16px; font-weight: 700; line-height: 1.18; letter-spacing: -.02em; }
+.doc i { display: block; height: 7px; margin-top: 10px; border-radius: 9px; background: #e3e6ed; }
+.doc i:nth-of-type(3n) { width: 62%; margin-bottom: 20px; }
+.lid { left: 0; bottom: 0; width: 460px; height: 260px; transform-origin: 50% 100%; transition: transform .75s var(--spring); }
+.on .lid { transform: perspective(1300px) rotateX(-13deg); }
+.blur, .tint { inset: 0; clip-path: path("M30 0H200C222 0 228 8 240 22L250 34C258 43 266 46 280 46H430C448 46 461 60 459 78L446 230C444 248 432 260 414 260H46C28 260 16 248 14 230L1 30C0 12 12 0 30 0Z"); }
+.blur { -webkit-backdrop-filter: blur(12px) saturate(1.5); backdrop-filter: blur(12px) saturate(1.5); }
+.tint { background: radial-gradient(300px 110px at 26% 0, rgb(255 255 255 / .8), transparent), linear-gradient(rgb(250 251 253 / .5), rgb(240 242 247 / .86) 58%, rgb(226 230 238 / .96)); }
+.blue { background: radial-gradient(320px 120px at 26% 0, rgb(255 255 255 / .42), transparent), linear-gradient(rgb(92 160 255 / .42), rgb(18 104 240 / .86) 58%, rgb(8 80 212 / .97)); opacity: 0; transition: opacity .5s; }
+.on .blue { opacity: 1; }
+.lid svg { inset: 0; overflow: visible; }
+.tag { left: 34px; right: 34px; bottom: 28px; display: flex; align-items: flex-end; justify-content: space-between; transition: color .4s; }
+.on .tag { color: #fff; }
+.tag b, .tag small { display: block; }
+.tag b { font-size: 33px; font-weight: 700; line-height: 1.15; letter-spacing: -.032em; }
+.tag small { margin-top: 3px; font-size: 18px; }
+.f:not(.on) small { color: var(--soft); }
+.on .is-off, .f:not(.on) .is-on { display: none; }
+.sw { position: relative; flex: none; width: 76px; height: 44px; border-radius: 99px; background: rgb(60 70 95 / .2); box-shadow: inset 0 1px 3px rgb(20 30 60 / .22), 0 1px rgb(255 255 255 / .5); transition: background .4s; }
+.on .sw { background: rgb(255 255 255 / .3); box-shadow: inset 0 1px 3px rgb(0 20 80 / .3), 0 1px rgb(255 255 255 / .2); }
+.sw::after { content: ""; position: absolute; left: 4px; top: 4px; width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(#fff, #eef0f5); box-shadow: 0 1px 1px rgb(20 30 60 / .16), 0 4px 9px rgb(20 30 60 / .25); transition: transform .5s var(--spring); }
+.on .sw::after { transform: translateX(32px); }
 
-/* Sections */
+/* First screen */
+.hero { position: relative; isolation: isolate; overflow-x: clip; padding: 6.25rem var(--s) 0; text-align: center; }
+.hero::before { content: ""; position: absolute; inset: 0 0 -6rem; z-index: -1;
+  background: radial-gradient(min(40rem, 90vw) 24rem at 50% 66%, rgb(70 140 255 / .12), transparent 70%), radial-gradient(60rem 22rem at 50% 0, rgb(255 255 255 / .95), transparent 75%); }
+.stage { --k: .95; --gap: 25.5rem; position: relative; height: calc(420px * var(--k) + 5.5rem); margin: 1.75rem 0 0; padding: 0; list-style: none; perspective: 1700px; }
+.stage li {
+  position: absolute; left: 50%; top: 0; width: calc(460px * var(--k)); height: calc(420px * var(--k)); margin-left: calc(-230px * var(--k)); transform-origin: 50% 100%;
+  transform: translateX(calc(var(--p) * var(--gap))) translateY(calc(var(--a, 0) * -1.25rem)) rotateY(calc(var(--p) * -16deg)) scale(calc(1 - var(--a, 0) * .27));
+  z-index: calc(2 - var(--a, 0)); transition: transform .8s var(--ease);
+}
+.stage li[style*="--p:-1"], .stage li[style*="--p:1"] { --a: 1; }
+.stage .f { transform: scale(var(--k)); transform-origin: 0 0; --k: inherit; }
+@media (min-height: 62rem) { .stage { --k: 1.08; --gap: 28rem; } }
+@media (max-height: 53rem) { .stage { --k: .86; --gap: 23rem; } }
+@media (max-height: 43rem) { .stage { --k: .76; --gap: 21rem; } }
+@media (max-width: 64rem) { .stage { --k: .86; --gap: 42vw; } }
+@media (max-width: 40rem) { .stage { --k: .66; --gap: 62vw; margin-top: 2.25rem; } }
+@media (max-width: 22rem) { .stage { --k: .58; } }
+
+/* How it works */
 section { padding-block: var(--l); }
-h2 { font-size: clamp(2rem, 5.4vw, 3.25rem); font-weight: 700; line-height: 1.07; letter-spacing: -.036em; text-wrap: balance; }
-h3 { font-size: 1.25rem; font-weight: 650; line-height: 1.3; letter-spacing: -.01em; }
-.intro { max-width: 37em; margin-top: var(--s); font-size: clamp(1rem, 1.6vw, 1.1875rem); color: var(--soft); text-wrap: pretty; }
-.steps { display: grid; grid-template-columns: 1fr 1fr; gap: var(--m); margin-top: var(--m); padding: 0; list-style: none; }
-.steps img { width: 100%; border-radius: .875rem; box-shadow: 0 0 0 1px rgb(27 27 31 / .08), 0 12px 32px rgb(27 27 31 / .1); }
-.steps h3 { margin-top: var(--s); }
-.steps p, .todo p { max-width: 30em; margin-top: .25rem; color: var(--soft); }
-@media (max-width: 40rem) { .steps { grid-template-columns: 1fr; } }
+.mid { text-align: center; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--m) 1.25rem; margin-top: 4.5rem; padding: 0; list-style: none; text-align: center; }
+.pic { --k: .64; width: calc(460px * var(--k)); height: calc(420px * var(--k)); margin: 0 auto 1.75rem; }
+.pic .f { transform: scale(.64); transform-origin: 0 0; }
+.steps p { max-width: 19em; margin: .25rem auto 0; color: var(--soft); text-wrap: balance; }
+@media (max-width: 60rem) { .steps { grid-template-columns: 1fr; gap: 4.5rem; } }
 
-.start { background: #fff; }
+/* The real app */
+.app { padding-block: 0; }
+.panel { position: relative; overflow: hidden; border-radius: 2.5rem; padding: clamp(3rem, 6vw, 4.5rem) var(--s) 0; text-align: center; background: linear-gradient(#e6eaf2, #f1f3f8); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .7), 0 0 0 1px rgb(27 27 31 / .04); }
+.shot { width: min(45rem, 100%); margin: var(--m) auto -5.5rem; border-radius: .875rem; overflow: hidden; box-shadow: 0 0 0 1px rgb(0 0 0 / .5), 0 2px 6px rgb(20 28 50 / .2), 0 40px 90px rgb(20 34 80 / .34); }
+.shot img { width: 100%; }
+@media (max-width: 40rem) { .panel { border-radius: 2rem; } .shot { margin-bottom: -2.5rem; } }
+
+/* Get started and questions share one folder */
+.end { padding-block: calc(var(--l) + 3rem) var(--l); }
+.big { position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 0 4.5rem; padding: 3.25rem; border-radius: 0 2.5rem 2.5rem; background: #fff; filter: drop-shadow(0 0 1px rgb(27 27 31 / .16)) drop-shadow(0 26px 40px rgb(40 52 84 / .1)); }
+.big::before { content: ""; position: absolute; left: 0; bottom: calc(100% - 1px); width: 44%; height: 3.25rem; border-radius: 2.5rem 0 0; background: #fff; }
+.big > svg { position: absolute; left: calc(44% - 1px); bottom: calc(100% - 1px); width: 6.5rem; height: 3.25rem; fill: #fff; }
+.start { margin-top: -3rem; }
 .under { position: relative; white-space: nowrap; }
-.under svg { position: absolute; left: -2%; bottom: -.16em; width: 104%; height: .2em; overflow: visible; }
-.todo { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--m); margin-block: var(--m); padding: 0; list-style: none; counter-reset: n; }
-.todo li { counter-increment: n; }
-.todo li::before { content: counter(n); display: block; margin-bottom: .5rem; font-size: 2rem; font-weight: 700; line-height: 1; letter-spacing: -.03em; }
-@media (max-width: 48rem) {
-  .todo { grid-template-columns: 1fr; gap: var(--s); }
-  .todo li { display: grid; grid-template-columns: 2.25rem 1fr; }
-  .todo li::before { grid-row: span 2; font-size: 1.5rem; }
-}
-
-.faq { max-width: 46rem; margin-top: var(--m); }
+.under svg { position: absolute; left: -2%; bottom: -.14em; width: 104%; height: .2em; overflow: visible; }
+.todo { margin: 1.75rem 0 2rem; padding: 0; list-style: none; counter-reset: n; }
+.todo li { counter-increment: n; display: grid; grid-template-columns: 2.25rem 1fr; margin-top: 1.25rem; }
+.todo li::before { content: counter(n); grid-row: span 2; font-size: 1.25rem; font-weight: 650; line-height: 1.3; color: var(--soft); }
+.todo p { max-width: 24em; margin-top: .125rem; color: var(--soft); }
+.faq { margin-top: 1.5rem; }
 .faq details { border-top: 1px solid var(--quiet); }
 .faq details:last-child { border-bottom: 1px solid var(--quiet); }
-.faq summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s); min-height: 4rem; font-size: 1.125rem; font-weight: 600; list-style: none; cursor: pointer; }
+.faq summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s); min-height: 3.75rem; padding-block: .5rem; font-size: 1.0625rem; font-weight: 600; line-height: 1.3; list-style: none; cursor: pointer; }
 .faq summary::-webkit-details-marker { display: none; }
-.faq summary::after { content: ""; flex: none; width: .6rem; height: .6rem; margin-right: .25rem; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: 45deg; transition: rotate .25s; }
+.faq summary::after { content: ""; flex: none; width: .55rem; height: .55rem; margin-right: .25rem; border: solid var(--soft); border-width: 0 2px 2px 0; rotate: 45deg; transition: rotate .25s; }
 .faq [open] summary::after { rotate: 225deg; }
-.faq p { max-width: 37em; padding-bottom: var(--s); color: var(--soft); }
-footer { padding-block: var(--s) var(--m); color: var(--soft); }
+.faq p { padding-bottom: var(--s); color: var(--soft); }
+@media (max-width: 52rem) { .big { grid-template-columns: 1fr; gap: 4.5rem; padding: 2.5rem 1.5rem 1.5rem; border-radius: 0 2rem 2rem; } .big::before { border-radius: 2rem 0 0; } }
+footer { padding-bottom: var(--m); color: var(--soft); text-align: center; }
 footer a { display: inline-block; padding-block: .7rem; }
 
 /* Opening, under 3 seconds. Plain CSS, so it runs without scripts. */
 @media (prefers-reduced-motion: no-preference) {
-  h1 { animation: focus .7s ease-out both; }
-  .win { animation: gather .95s .55s var(--spring) both; }
-  .win:nth-child(2n) { animation-delay: .62s; }
-  .win:nth-child(3n) { animation-delay: .7s; }
-  .win::before { animation: light .3s 1.5s both; }
-  .lead { animation: rise .6s 1.25s ease-out both; }
-  .buttons { animation: rise .6s 1.4s ease-out both; }
-  .fan li { animation: open 1.05s 1.6s var(--spring) both; }
-  .js .up { translate: 0 16px; transition: translate .7s cubic-bezier(.2, .8, .3, 1); }
+  h1 { animation: focus .8s ease-out both; }
+  .lead { animation: rise .7s .45s var(--ease) both; }
+  .buttons { animation: rise .7s .6s var(--ease) both; }
+  .stage { animation: rise .8s .7s var(--ease) backwards; }
+  .stage .on .p { animation: shut 1s 1.35s var(--spring) backwards; }
+  .stage .on .p2 { animation-delay: 1.42s; } .stage .on .p3 { animation-delay: 1.49s; }
+  .stage .on .lid { animation: flat 1s 1.35s var(--spring) backwards; }
+  .stage .on .blue, .stage .on .back::after { animation: clear .5s 1.35s backwards; }
+  .touched .stage *, .touched .stage *::after { animation: none !important; }
+  .js .up { translate: 0 16px; transition: translate .8s var(--ease); }
   .js .up.in { translate: 0 0; }
 }
 @keyframes focus { from { opacity: 0; filter: blur(14px); } }
-@keyframes gather { from { transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
-@keyframes light { from { background: #b9bcc6; } }
-@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
-@keyframes open { from { opacity: 0; transform: translateY(2.5rem) scale(.86); } }
+@keyframes rise { from { opacity: 0; transform: translateY(20px); } }
+@keyframes shut { from { transform: translate(var(--cx), 236px) rotate(var(--cr)) scale(.63); } }
+@keyframes flat { from { transform: perspective(1300px) rotateX(0deg); } }
+@keyframes clear { from { opacity: 0; } }
+@media (hover: hover) { .stage .f:not(.on):hover .p { transform: translate(var(--cx), 196px) rotate(var(--cr)) scale(.63); } }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, ::before, ::after { transition: none !important; }
@@ -166,6 +208,10 @@ footer a { display: inline-block; padding-block: .7rem; }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#fff"/><stop offset=".45" stop-color="#fff" stop-opacity=".35"/><stop offset="1" stop-color="#fff" stop-opacity=".55"/></linearGradient>
+  <path id="edge" d="M30 0H200C222 0 228 8 240 22L250 34C258 43 266 46 280 46H430C448 46 461 60 459 78L446 230C444 248 432 260 414 260H46C28 260 16 248 14 230L1 30C0 12 12 0 30 0Z" fill="none" stroke="url(#rim)" stroke-width="1.75"/>
+</defs></svg>
 <a class="skip" href="#main">Skip to content</a>
 <header class="top">
   <div class="wrap bar">
@@ -182,79 +228,95 @@ footer a { display: inline-block; padding-block: .7rem; }
 
 <main id="main">
 <div class="hero" id="top">
-  <div class="glow"></div>
-  <h1>
-    <span class="sr">Your whole setup, back in place.</span>
-    <span aria-hidden="true">
-      <span class="line">Your whole <span class="win" style="--x:-2.6em;--y:.9em;--r:-14deg">s</span><span class="win" style="--x:-.7em;--y:-.8em;--r:9deg">e</span><span class="win" style="--x:.5em;--y:1.7em;--r:-8deg">t</span><span class="win" style="--x:.9em;--y:-.6em;--r:16deg">u</span><span class="win" style="--x:.6em;--y:1.1em;--r:-11deg">p</span>,</span>
-      <span class="line">back in place.</span>
-    </span>
-  </h1>
-  <p class="lead">Anchor saves the windows you have open as a group, so you can close them together and open them again later.</p>
+  <h1><span>Your whole setup,</span> <span>back in place.</span></h1>
+  <p class="lead">Anchor keeps the windows you use together in one group. Close them all, and open them again later.</p>
   <div class="buttons">
     <a class="btn main" href="https://github.com/kyleooi443/Anchor">Get Anchor on GitHub</a>
     <a class="btn glass" href="#how">See how it works</a>
   </div>
-  <ul class="fan" aria-label="Windows from three sample groups">
-    <li style="--i:-2;--a:2"><img src="img/poster.webp" width="720" height="960" alt="A film night poster, from a sample Design group"></li>
-    <li style="--i:-1;--a:1"><img src="img/code.webp" width="720" height="960" alt="A small recipe project open in VS Code, from a sample Coding group"></li>
-    <li style="--i:0;--a:0"><img src="img/anchor.webp" width="720" height="960" alt="Anchor's window, listing seven sample groups and what the Design group holds"></li>
-    <li style="--i:1;--a:1"><img src="img/class.webp" width="720" height="960" alt="A biology lesson about the cell, from a sample Online class group"></li>
-    <li style="--i:2;--a:2"><img src="img/type.webp" width="720" height="960" alt="A page of poster colours and type, from a sample Design group"></li>
+  <ul class="stage" aria-label="Three sample groups">
+    <li style="--p:-1">
+      <button class="f" type="button" aria-pressed="false" aria-label="Coding group">
+        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
+        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
+          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
+        </span>
+      </button>
+    </li><li style="--p:0">
+      <button class="f on" type="button" aria-pressed="true" aria-label="Design group">
+        <span class="shade"></span><span class="back"></span><span class="p p1"><span class="doc"><b>Harbour Film Nights: the brief</b><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p2"><img src="img/poster.webp" width="720" height="960" alt=""></span><span class="p p3"><img src="img/type.webp" width="720" height="960" alt=""></span>
+        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
+          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <span class="tag"><span><b>Design</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
+        </span>
+      </button>
+    </li><li style="--p:1">
+      <button class="f" type="button" aria-pressed="false" aria-label="Online class group">
+        <span class="shade"></span><span class="back"></span><span class="p p1"><span class="doc"><b>My notes on the cell</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p2"><img src="img/class.webp" width="720" height="960" alt=""></span><span class="p p3"><span class="doc"><b>Week 4 quiz</b><i></i><i></i><i></i><i></i><i></i></span></span>
+        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
+          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <span class="tag"><span><b>Online class</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
+        </span>
+      </button>
+    </li>
   </ul>
 </div>
 
 <section id="how">
   <div class="wrap">
-    <h2 class="up">One group, start to finish</h2>
-    <p class="intro up">Here is a sample group called Coding: a project, its folder and its read-me file.</p>
-    <ol class="steps">
-      <li class="up">
-        <picture><source media="(max-width: 40rem)" srcset="img/step-1-phone.webp" width="488" height="333"><img src="img/step-1.webp" width="720" height="492" loading="lazy" alt="The recipe project open in VS Code"></picture>
-        <h3>Open what you need</h3>
-        <p>Set up your windows the way you like to work.</p>
-      </li>
-      <li class="up">
-        <picture><source media="(max-width: 40rem)" srcset="img/step-2-phone.webp" width="600" height="390"><img src="img/step-2.webp" width="820" height="560" loading="lazy" alt="Anchor's form for the Coding group, with its name and three ticked windows"></picture>
-        <h3>Save them as a group</h3>
-        <p>Choose Save Current Windows… from the anchor in the menu bar, name the group Coding, and edit it any time.</p>
-      </li>
-      <li class="up">
-        <picture><source media="(max-width: 40rem)" srcset="img/step-3-phone.webp" width="600" height="390"><img src="img/step-3.webp" width="820" height="560" loading="lazy" alt="The Coding group marked Open, with the pointer on the Close button"></picture>
-        <h3>Close it when you’re done</h3>
-        <p>Press Close, and the three windows close together.</p>
-      </li>
-      <li class="up">
-        <picture><source media="(max-width: 40rem)" srcset="img/step-4-phone.webp" width="600" height="390"><img src="img/step-4.webp" width="820" height="560" loading="lazy" alt="The Coding group marked Closed, with the pointer on the Open button"></picture>
-        <h3>Open it again</h3>
-        <p>Press Open next time, and the same three windows come back.</p>
-      </li>
-    </ol>
+    <h2 class="mid up">Save it. Close it. Open it.</h2>
+    <ol class="steps"><li class="up"><div class="pic" role="img" aria-label="Three windows dropping into a folder called Coding"><div class="f on save" >
+        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
+        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
+          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
+        </span>
+      </div></div><h3>Save what’s open</h3><p>Choose Save Current Windows… from the anchor in the menu bar.</p></li><li class="up"><div class="pic" role="img" aria-label="The Coding folder, closed"><div class="f" >
+        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
+        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
+          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
+        </span>
+      </div></div><h3>Close it when you’re done</h3><p>Every window in the group closes. Anchor remembers them.</p></li><li class="up"><div class="pic" role="img" aria-label="The Coding folder, open again with the same windows"><div class="f on" >
+        <span class="shade"></span><span class="back"></span><span class="p p1"><img src="img/code.webp" width="720" height="960" alt=""></span><span class="p p2"><span class="doc"><b>Recipe box notes</b><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="p p3"><img src="img/step-1-phone.webp" width="488" height="333" alt=""></span>
+        <span class="lid"><span class="blur"></span><span class="tint"></span><span class="tint blue"></span>
+          <svg width="460" height="260" viewBox="0 0 460 260" aria-hidden="true"><use href="#edge"/></svg>
+          <span class="tag"><span><b>Coding</b><small class="is-on">3 windows open</small><small class="is-off">Closed</small></span><span class="sw"></span></span>
+        </span>
+      </div></div><h3>Open it next time</h3><p>The same windows come back.</p></li></ol>
   </div>
 </section>
 
-<section id="start" class="start">
-  <div class="wrap">
-    <h2 class="up">It’s <span class="under">free<svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M1 6.5C18 3 34 2.4 52 4.2S84 7 99 3" fill="none" stroke="#f2a71b" stroke-width="3.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg></span>, and you build it yourself</h2>
-    <p class="intro up">There’s no download yet. You’ll need to be comfortable pasting a few commands into Terminal.</p>
-    <ol class="todo">
-      <li class="up"><h3>Get the tools</h3><p>Install Rust, Node and Google Chrome if you don’t have them.</p></li>
-      <li class="up"><h3>Build Anchor</h3><p>Copy the commands from the GitHub page. They fetch the code and build the app.</p></li>
-      <li class="up"><h3>Allow it, then save a group</h3><p>Your Mac asks if Anchor may move windows and use Chrome. After that, save your first group.</p></li>
-    </ol>
-    <a class="btn main" href="https://github.com/kyleooi443/Anchor#install">Open the install steps</a>
+<section class="app">
+  <div class="wrap panel">
+    <h2 class="up">Every group in one place</h2>
+    <p class="lead up">See what’s open and switch when you need to. It usually takes about 5 seconds, measured on one Mac.</p>
+    <div class="shot up"><picture><source media="(max-width: 40rem)" srcset="img/step-3-phone.webp" width="600" height="390"><img src="img/step-3.webp" width="820" height="560" loading="lazy" alt="Anchor’s window with three sample groups. Coding is open, with VS Code, a folder and a document."></picture></div>
   </div>
 </section>
 
-<section id="questions">
-  <div class="wrap">
-    <h2 class="up">Questions</h2>
-    <div class="faq">
+<section class="end">
+  <div class="wrap big">
+    <svg viewBox="0 0 104 52" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0C30 0 38 8 50 24C62 42 72 52 104 52H0Z"/></svg>
+    <div class="start" id="start">
+      <h2><span class="under">Free<svg viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true"><path d="M1 6.5C18 3 34 2.4 52 4.2S84 7 99 3" fill="none" stroke="#f2a71b" stroke-width="3.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg></span>, and you build it yourself</h2>
+      <ol class="todo">
+        <li><h3>Get the tools</h3><p>Install Rust, Node and Google Chrome.</p></li>
+        <li><h3>Build Anchor</h3><p>There’s no download yet, so paste a few commands from GitHub into Terminal.</p></li>
+        <li><h3>Allow it, then save a group</h3><p>Your Mac asks if Anchor may move windows and use Chrome.</p></li>
+      </ol>
+      <a class="btn main" href="https://github.com/kyleooi443/Anchor#install">Open the install steps</a>
+    </div>
+    <div id="questions">
+      <h2>Questions</h2>
+      <div class="faq">
       <details><summary>How long does switching groups take?</summary><p>Usually about 5 seconds. In 20 test switches on one Mac, closing one group and opening another took between 3.2 and 8.1 seconds. Yours may differ.</p></details>
       <details><summary>What does it cost?</summary><p>Nothing. Anchor is open source under the MIT license, so you can use it, change it and share it.</p></details>
       <details><summary>Does it work on my computer?</summary><p>It works on the Mac it was built on, which runs macOS 27. A Windows version is written, but nobody has tested it yet.</p></details>
       <details><summary>What can a group hold?</summary><p>Chrome windows with their tabs, VS Code projects, Terminal and Finder folders, documents, and most other apps.</p></details>
       <details><summary>What can’t it do?</summary><p>It reopens windows, not unsaved work, so save first. It saves tabs from Chrome only. It also can’t see full-screen windows or windows on another desktop.</p></details>
+    </div>
     </div>
   </div>
 </section>
@@ -281,19 +343,19 @@ const seen = new IntersectionObserver(items => items.forEach(i => {
 }), { rootMargin: '0px 0px -8% 0px' });
 document.querySelectorAll('.up').forEach(el => seen.observe(el));
 
-if (matchMedia('(hover: hover) and (prefers-reduced-motion: no-preference)').matches) {
-  const hero = document.querySelector('.hero');
-  let x = 0, y = 0, tx = 0, ty = 0, frame = 0;
-  const step = () => {
-    x += (tx - x) * .08; y += (ty - y) * .08;
-    hero.style.setProperty('--mx', x.toFixed(3)); hero.style.setProperty('--my', y.toFixed(3));
-    frame = Math.abs(tx - x) + Math.abs(ty - y) > .004 ? requestAnimationFrame(step) : 0;
-  };
-  hero.addEventListener('pointermove', e => {
-    tx = e.clientX / innerWidth * 2 - 1; ty = e.clientY / innerHeight * 2 - 1;
-    frame ||= requestAnimationFrame(step);
+// Picking a folder brings it to the middle and opens it. The others close, as groups do in Anchor.
+const spots = [...document.querySelectorAll('.stage li')];
+spots.forEach((spot, i) => spot.firstElementChild.addEventListener('click', () => {
+  root.classList.add('touched');
+  const open = spot.style.getPropertyValue('--p') !== '0' || !spot.firstElementChild.classList.contains('on');
+  spots.forEach((other, j) => {
+    const p = (j - i + 4) % 3 - 1;
+    other.setAttribute('style', `--p:${p}`);
+    const on = other === spot && open;
+    other.firstElementChild.classList.toggle('on', on);
+    other.firstElementChild.setAttribute('aria-pressed', on);
   });
-}
+}));
 </script>
 </body>
 </html>
