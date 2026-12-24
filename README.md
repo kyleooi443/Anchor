@@ -1,6 +1,6 @@
 <p align="center"><img src="header.png" alt="Anchor" width="640"></p>
 
-Anchor is a free, open source tool that saves the windows you have open as a group. Open the whole group in one click when you need it, and close it when you're done to free up memory.
+Anchor is a free, open source tool that saves the windows you have open as a group. Open the whole group in one click when you need it, and close it when you're done to free up memory. This is an early version, so expect some rough edges.
 
 I made it because designing, coding and online classes each need different apps, tabs and folders.
 
