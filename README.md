@@ -1,6 +1,6 @@
 <p align="center"><img src="header.png" alt="Anchor" width="640"></p>
 
-Anchor saves the windows you have open as a group. Open the whole group in one click when you need it, and close it when you're done to free up memory.
+Anchor is a free, open source tool that saves the windows you have open as a group. Open the whole group in one click when you need it, and close it when you're done to free up memory.
 
 I made it because designing, coding and online classes each need different apps, tabs and folders.
 
@@ -56,6 +56,8 @@ Your groups are now in that menu, ready to open or close.
 
 ## Contributing
 
-Bug reports and pull requests are welcome, especially from Windows users. Run the tests with `cargo test --lib` in `app/src-tauri` and `node --test` in `app`.
+Anchor is yours to use, change and share. Bug reports and pull requests are welcome, especially from Windows users. If it helps you, a star helps others find it.
+
+Run the tests with `cargo test --lib` in `app/src-tauri` and `node --test` in `app`.
 
 [MIT license](LICENSE)
