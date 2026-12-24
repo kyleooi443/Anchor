@@ -56,7 +56,7 @@ Your groups are now in that menu, ready to open or close.
 
 ## Contributing
 
-Anchor is yours to use, change and share. Bug reports and pull requests are welcome, especially from Windows users. If it helps you, a star helps others find it.
+Anchor is yours to use, change and share. Bug reports and pull requests are welcome, especially from Windows users. The exception is `landing`, the website: changes to that folder aren't accepted. If it helps you, a star helps others find it.
 
 Run the tests with `cargo test --lib` in `app/src-tauri` and `node --test` in `app`.
 
