@@ -53,6 +53,11 @@ pub fn app_of(item: &Item) -> &str {
     }
 }
 
+/// The apps whose windows can show these items. None if any app's could.
+pub fn apps_of<'a>(items: &[&'a Item]) -> Option<Vec<&'a str>> {
+    items.iter().map(|item| (!matches!(item, Item::Document { .. })).then(|| app_of(item))).collect()
+}
+
 // Titles look like "file — folder" (Mac) or "file - folder - Visual Studio Code"; the folder may contain " - ".
 fn title_names(title: &str, name: &str) -> bool {
     title.match_indices(name).any(|(at, _)| {
@@ -173,6 +178,14 @@ mod tests {
         ChromeWindow { id, tabs: strings(tabs), frame: Rect::default(), incognito }
     }
     fn strings(v: &[&str]) -> Vec<String> { v.iter().map(|s| s.to_string()).collect() }
+
+    #[test]
+    fn a_document_may_be_open_in_any_app() {
+        let (notes, finder) = (Item::App { app: "Notes".into() }, Item::FileManager { folder: "/u".into() });
+        assert_eq!(apps_of(&[&notes, &finder]), Some(vec!["Notes", "Finder"]));
+        let document = Item::Document { app: "Preview".into(), path: "/u/a.pdf".into() };
+        assert_eq!(apps_of(&[&notes, &document]), None);
+    }
 
     #[test]
     fn same_folder_name_in_two_windows_is_ambiguous() {

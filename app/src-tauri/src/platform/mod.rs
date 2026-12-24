@@ -23,6 +23,8 @@ pub struct ChromeWindow { pub id: i64, pub tabs: Vec<String>, pub frame: Rect, p
 
 pub trait Platform {
     fn windows(&self) -> Result<Vec<Window>, String>;
+    /// At least the windows that can show these items. Asking fewer apps is faster: a busy one answers late.
+    fn windows_for(&self, _items: &[&Item]) -> Result<Vec<Window>, String> { self.windows() }
     fn open(&self, item: &Item) -> Result<(), String>;
     /// Waits for the window that `open` produced. `before` holds the windows that were there already.
     fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, timeout: Duration) -> Result<WindowId, String>;
@@ -30,7 +32,7 @@ pub trait Platform {
     /// Polite close. Err if the window is still open after 10 s.
     fn close(&self, id: WindowId) -> Result<(), String>;
     fn quit_if_no_windows(&self, app: &str);
-    /// Apps that did not answer during the last `windows` call, so their windows are unknown.
+    /// Apps that did not answer during the last `windows` or `windows_for` call, so their windows are unknown.
     fn unresponsive(&self) -> Vec<String> { Vec::new() }
 }
 

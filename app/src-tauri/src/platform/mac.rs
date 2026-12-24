@@ -1,5 +1,5 @@
 use super::{Browser, ChromeWindow, Platform, Window, WindowId, SETTLE};
-use crate::matching::find_opened;
+use crate::matching::{apps_of, find_opened};
 use crate::model::{Item, Rect};
 use accessibility_sys::*;
 use core_foundation::array::CFArray;
@@ -270,16 +270,16 @@ impl Mac {
             w.document = finder_folder(&finder.1, &w.title, w.frame.x, w.frame.y);
         }
     }
-}
 
-impl Platform for Mac {
-    fn windows(&self) -> Result<Vec<Window>, String> {
+    /// Reads the windows of these apps, or of all of them.
+    fn read(&self, apps: Option<Vec<&str>>) -> Result<Vec<Window>, String> {
         if !has_permission(false) {
             return Err("allow this app under Privacy & Security > Device Control and Data Access".into());
         }
         let mut out = Vec::new();
         let mut stuck = Vec::new();
         for (app, pid, _) in regular_apps() {
+            if apps.as_ref().is_some_and(|wanted| !wanted.contains(&app.as_str())) { continue; }
             let Some(windows) = app_windows(pid) else {
                 stuck.push(app);
                 continue;
@@ -304,6 +304,12 @@ impl Platform for Mac {
         *self.stuck.lock().unwrap() = stuck;
         Ok(out)
     }
+}
+
+impl Platform for Mac {
+    fn windows(&self) -> Result<Vec<Window>, String> { self.read(None) }
+
+    fn windows_for(&self, items: &[&Item]) -> Result<Vec<Window>, String> { self.read(apps_of(items)) }
 
     fn unresponsive(&self) -> Vec<String> { self.stuck.lock().unwrap().clone() }
 
@@ -317,7 +323,7 @@ impl Platform for Mac {
     fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, timeout: Duration) -> Result<WindowId, String> {
         let start = Instant::now();
         while start.elapsed() < timeout {
-            if let Some(id) = find_opened(item, &self.windows()?, before, start.elapsed() > SETTLE) {
+            if let Some(id) = find_opened(item, &self.windows_for(&[item])?, before, start.elapsed() > SETTLE) {
                 return Ok(id);
             }
             std::thread::sleep(Duration::from_millis(300));
