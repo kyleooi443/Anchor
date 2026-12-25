@@ -95,6 +95,34 @@ function stepCard({ title, detail, settings }) {
   return card;
 }
 
+const DAY = 24 * 60 * 60 * 1000;
+let checked = -DAY; // when GitHub was last asked for a new version
+
+// Being offline is no reason to disturb anyone: the next look at Anchor asks again.
+async function checkUpdate() {
+  if (performance.now() - checked < DAY) return;
+  checked = performance.now();
+  try {
+    const version = await invoke("check_update");
+    $("new-version").replaceChildren(...(version ? [updateCard(version)] : []));
+  } catch {
+    checked = -DAY;
+  }
+}
+
+function updateCard(version) {
+  const mac = document.body.classList.contains("mac");
+  const card = el("div", undefined, { className: "notice" });
+  const detail = el("p", mac ? "Download it, then replace Anchor in your Applications folder." : "Anchor closes and opens again when it’s done. Your groups stay.");
+  const update = button(mac ? "Open Download Page" : "Update", async () => {
+    if (!mac) detail.textContent = "Downloading the update…";
+    await run("install_update").catch(() => { detail.textContent = "The update didn’t finish. You can try again."; });
+  });
+  card.append(el("strong", `Anchor ${version} is available`), detail, update,
+    button("Later", () => $("new-version").replaceChildren()));
+  return card;
+}
+
 function draw() {
   if (!listing.groups.some(({ group }) => group.id === selected)) selected = listing.groups[0]?.group.id ?? null;
   $("groups").replaceChildren(...listing.groups.map(({ group, status }) => {
@@ -265,6 +293,7 @@ function showEditor(group, rows) {
   drawItems();
   $("detail").hidden = true;
   $("sidebar").inert = true; // choosing another group would lose the edit
+  $("new-version").hidden = true; // so would updating
   $("editor").hidden = false;
   $("name").focus();
 }
@@ -273,6 +302,7 @@ function showList() {
   editing = null;
   $("editor").hidden = true;
   $("sidebar").inert = false;
+  $("new-version").hidden = false;
   $("detail").hidden = false;
 }
 
@@ -372,7 +402,8 @@ window.addEventListener("keydown", (event) => {
 listen("changed", refresh);
 listen("select", ({ payload }) => { selected = payload; draw(); });
 listen("save-screen", saveScreen);
-window.addEventListener("focus", refresh);
+window.addEventListener("focus", () => { refresh(); checkUpdate(); });
 // Chrome connects, and windows close, without telling this screen.
 setInterval(() => { if (!editing && !document.hidden) refresh(); }, 5000);
 refresh();
+checkUpdate();

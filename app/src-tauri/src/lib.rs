@@ -14,6 +14,7 @@ use serde::Serialize;
 use std::sync::Mutex;
 use switcher::Handle;
 use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_updater::UpdaterExt;
 
 #[cfg(target_os = "macos")]
 use platform::mac::{app_icon, bundle_name, pick, Chrome, Mac as Native};
@@ -233,6 +234,33 @@ async fn item_icon(handle: AppHandle, item: Item) -> Result<Option<String>, Stri
     }).await
 }
 
+/// The version of a newer release. None if this is the newest.
+#[tauri::command]
+async fn check_update(handle: AppHandle) -> Result<Option<String>, String> {
+    let update = handle.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|update| update.version))
+}
+
+/// On Windows, installs the newest release and restarts Anchor. On a Mac, opens the download page:
+/// without a paid Apple signature, macOS may ask for its permissions again after an update.
+#[tauri::command]
+async fn install_update(handle: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = handle;
+        tauri_plugin_opener::open_url("https://github.com/kyleooi443/Anchor/releases/latest", None::<&str>)
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let update = handle.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+        let Some(update) = update else { return Ok(()) };
+        // Ends this program once the installer has started.
+        update.download_and_install(|_, _| {}, || {}).await
+            .map_err(|e| format!("The update could not be installed: {e}"))
+    }
+}
+
 fn show(handle: &AppHandle) {
     if let Some(window) = handle.get_webview_window("main") {
         let _ = window.show();
@@ -246,7 +274,8 @@ pub fn run() {
         // Two copies would fight over Chrome and the groups file.
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, delete_group, open_group, close_group, pick_folder, pick_document, pick_app, open_settings, item_icon])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, delete_group, open_group, close_group, pick_folder, pick_document, pick_app, open_settings, item_icon, check_update, install_update])
         .setup(|app| {
             let dir = chrome::data_dir();
             app.manage(App {

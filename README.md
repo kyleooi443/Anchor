@@ -53,6 +53,7 @@ Your groups are now in that menu, ready to open or close.
 - Anchor reopens windows, not unsaved work. Save first.
 - It only sees the current desktop, and skips full-screen windows.
 - Tabs are saved for Chrome only.
+- Anchor asks GitHub for a new version when it opens, and once a day after that. Nothing is installed until you choose to update.
 
 ## Contributing
 
