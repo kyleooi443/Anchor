@@ -53,6 +53,34 @@ pub fn app_of(item: &Item) -> &str {
     }
 }
 
+/// The folder or file an item shows. Empty if none was chosen.
+pub fn folder_of(item: &Item) -> Option<&Path> {
+    match item {
+        Item::VsCode { folder } | Item::Terminal { folder } | Item::FileManager { folder } => Some(folder),
+        Item::Document { path, .. } => Some(path),
+        Item::Chrome { .. } | Item::App { .. } => None,
+    }
+}
+
+/// What the user calls this item.
+pub fn label(item: &Item) -> String {
+    match item {
+        Item::Chrome { .. } => "Browser tabs".into(),
+        Item::App { app } => match app.as_str() {
+            "Code" => "Visual Studio Code".into(),
+            "Finder" if cfg!(windows) => "File Explorer".into(),
+            _ => app.clone(),
+        },
+        other => folder_of(other).and_then(Path::file_name)
+            .map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
+/// Whether the window's title names the folder this item was saved with.
+pub fn titled(item: &Item, title: &str) -> bool {
+    folder_of(item).and_then(Path::file_name).and_then(|n| n.to_str()).is_some_and(|name| title_names(title, name))
+}
+
 /// The apps whose windows can show these items. None if any app's could.
 pub fn apps_of<'a>(items: &[&'a Item]) -> Option<Vec<&'a str>> {
     items.iter().map(|item| (!matches!(item, Item::Document { .. })).then(|| app_of(item))).collect()

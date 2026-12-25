@@ -1,4 +1,5 @@
 import { webAddress } from "./address.js";
+import { once } from "./once.js";
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -9,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 let listing = { groups: [], setup: [], error: null };
 let shown = ""; // the listing on screen, as text
 let selected = null; // id of the group on the right
+let working = ""; // what is being opened or closed now
 let editing = null; // { id, name, rows: [{ saved, ticked, window, title, used_by, expanded, draft, problem }] }
 
 // Tab addresses and titles come from web pages: textContent only.
@@ -46,10 +48,11 @@ function icon(item) {
 }
 
 function describe(item) {
-  if (item.kind === "Chrome") return ["Google Chrome", ["No tabs yet", "1 tab"][item.tabs.length] ?? `${item.tabs.length} tabs`];
-  if (item.kind === "App") return [item.app, ""];
+  if (item.kind === "Chrome") return ["Browser", ["No tabs: just opens the browser", "1 tab"][item.tabs.length] ?? `${item.tabs.length} tabs`];
+  const explorer = document.body.classList.contains("mac") ? "Finder" : "File Explorer";
+  if (item.kind === "App") return [{ Code: "Visual Studio Code", Finder: explorer }[item.app] ?? item.app, ""];
   const name = { VsCode: "Visual Studio Code", FileManager: "Folder" }[item.kind] ?? item.kind;
-  return [name, item[pathKey(item)] || "No folder chosen"];
+  return [name, item[pathKey(item)] || "No folder: just opens the app"];
 }
 
 // Two lines, cut with an ellipsis; hovering shows the whole text.
@@ -74,9 +77,34 @@ async function run(command, args) {
   }
 }
 
-async function refresh() {
-  const next = await invoke("list_groups");
-  const text = JSON.stringify(next);
+// Opens or closes. The rest of the window stays usable meanwhile, and the user can cancel.
+async function act(command, args) {
+  if (working) return;
+  $("error").textContent = "";
+  setWorking(command === "open_group" ? "Opening…" : "Closing…");
+  try {
+    await invoke(command, args);
+  } catch (error) {
+    $("error").textContent = String(error);
+  }
+  setWorking("");
+  refresh(); // another job, started from the menu bar, may still run
+}
+
+function setWorking(step) {
+  const changed = Boolean(working) !== Boolean(step);
+  working = step ?? "";
+  $("working").hidden = !working;
+  $("working-step").textContent = working;
+  $("cancel-work").disabled = working === "Stopping…";
+  if (changed) draw();
+}
+
+const refresh = once(async () => show(await invoke("list_groups")));
+
+function show(next) {
+  setWorking(next.working);
+  const text = JSON.stringify({ ...next, working: null });
   if (text === shown) return; // redrawing would lose the keyboard focus
   shown = text;
   listing = next;
@@ -84,7 +112,6 @@ async function refresh() {
   if (listing.error) {
     $("error").textContent = `The groups file could not be read, so saving is off. ${listing.error}`;
   }
-  $("new").disabled = $("save").disabled = Boolean(listing.error);
   draw();
 }
 
@@ -116,7 +143,10 @@ function updateCard(version) {
   const detail = el("p", mac ? "Download it, then replace Anchor in your Applications folder." : "Anchor closes and opens again when it’s done. Your groups stay.");
   const update = button(mac ? "Open Download Page" : "Update", async () => {
     if (!mac) detail.textContent = "Downloading the update…";
-    await run("install_update").catch(() => { detail.textContent = "The update didn’t finish. You can try again."; });
+    update.disabled = true;
+    // Not run(): a download that stalls must not block the window.
+    await invoke("install_update").catch(() => { detail.textContent = "The update didn’t finish. You can try again."; });
+    update.disabled = false;
   });
   card.append(el("strong", `Anchor ${version} is available`), detail, update,
     button("Later", () => $("new-version").replaceChildren()));
@@ -124,6 +154,8 @@ function updateCard(version) {
 }
 
 function draw() {
+  // Saving waits too: it would be refused while windows open or close.
+  $("new").disabled = $("save").disabled = $("update").disabled = Boolean(listing.error || working);
   if (!listing.groups.some(({ group }) => group.id === selected)) selected = listing.groups[0]?.group.id ?? null;
   $("groups").replaceChildren(...listing.groups.map(({ group, status }) => {
     const row = button("", () => { selected = group.id; draw(); });
@@ -144,42 +176,50 @@ function emptyState() {
   const box = el("div", undefined, { className: "empty" });
   const start = button("Save Current Windows…", saveScreen);
   start.className = "primary";
-  start.disabled = Boolean(listing.error);
+  start.disabled = Boolean(listing.error || working);
   box.append(el("img", undefined, { src: "icon.png", alt: "" }), el("h1", "No Groups Yet"),
     el("p", "Open the windows you use together, then save them as a group. Open or close them all from the menu bar."), start);
   return box;
 }
 
-function groupDetail({ group, status, problem, windows }) {
-  const close = (decision) => run("close_group", { id: group.id, decision });
-  const open = () => run("open_group", { id: group.id });
+function groupDetail({ group, status, problem, windows, items: states }) {
+  // With an item, only that one.
+  const close = (decision, item = null) => act("close_group", { id: group.id, item, decision });
+  const open = (item = null) => act("open_group", { id: group.id, item });
+  const action = (text, onclick, props) => Object.assign(button(text, onclick), { disabled: Boolean(working) }, props);
   const header = el("div", undefined, { className: "header" });
   const title = el("div", undefined, { className: "grow" });
   title.append(el("h1", group.name), el("span", sentence(status), { className: "caption" }));
-  const main = status === "open" ? button("Close", () => close("ask")) : button("Open", open);
+  const main = status === "open" ? action("Close", () => close("ask")) : action("Open", () => open());
   main.className = "primary";
-  header.append(title, button("Edit…", () => edit(group, windows)));
-  if (status === "partly open" || status === "unknown") header.append(button("Close", () => close("ask")));
+  header.append(title, action("Edit…", () => edit(group, windows)));
+  if (status === "partly open" || status === "unknown") header.append(action("Close", () => close("ask")));
   header.append(main);
 
   const items = el("ul", undefined, { className: "card" });
-  items.append(...group.items.map(({ item }) => {
+  items.append(...group.items.map(({ item }, index) => {
     const li = el("li", undefined, { className: "row" });
-    li.append(icon(item), words(...describe(item)));
+    const [name, detail] = describe(item);
+    const runs = states[index] === "yes";
+    const state = { yes: "Running", no: "Not running" }[states[index]] ?? "Not known";
+    li.append(icon(item), words(name, detail),
+      el("span", undefined, { className: `dot ${runs ? "open" : ""}` }), el("span", state, { className: "caption state" }),
+      action(runs ? "Close" : "Open", () => runs ? close("ask", item) : open(item), { ariaLabel: `${runs ? "Close" : "Open"} ${name}` }));
     return li;
   }));
   if (!problem) return [header, items];
 
+  const about = problem.item ?? null;
   const box = el("div", undefined, { className: "notice" });
   box.append(...problem.messages.map((m) => el("p", m)));
   if (problem.extra_tabs.length) {
     box.append(el("p", "These tabs were added since the group was saved:"),
       ...problem.extra_tabs.map((tab) => el("p", tab, { className: "caption" })),
-      button("Update Group and Close", () => close("update")),
-      button("Keep Window Open", () => close("keep")),
-      button("Close Without Saving", () => close("close")));
+      action("Update Group and Close", () => close("update", about)),
+      action("Keep Window Open", () => close("keep", about)),
+      action("Close Without Saving", () => close("close", about)));
   } else {
-    box.append(button("Try Again", () => problem.action === "close" ? close("ask") : open()));
+    box.append(action("Try Again", () => problem.action === "close" ? close("ask", about) : open(about)));
   }
   return [header, box, items];
 }
@@ -194,13 +234,16 @@ function itemRow(row) {
   const label = el("label", undefined, { className: "row" });
   const box = el("input", undefined, { type: "checkbox", checked: row.ticked });
   box.onchange = () => { row.ticked = box.checked; };
-  const key = pathKey(item);
+  // An app that can also open a folder. Without one it just opens.
+  const opener = item.kind === "App" && { Code: "VsCode", Terminal: "Terminal", Finder: "FileManager" }[item.app];
+  const key = opener ? "folder" : pathKey(item);
   const [name, detail] = describe(item);
   const others = listing.groups.filter(({ group }) => group.id !== editing.id && row.used_by?.includes(group.id));
   const used = others.length ? `Used by ${others.map(({ group }) => group.name).join(", ")}` : "";
   label.append(box, icon(item), words(name, [detail, row.title, used].filter(Boolean).join(" · ")));
   if (key) {
-    label.append(button("Change…", async () => {
+    label.append(button(item[key] ? "Change…" : "Choose Folder…", async () => {
+      const current = editing;
       if (key === "path") {
         const picked = await run("pick_document");
         if (!picked) return;
@@ -208,9 +251,9 @@ function itemRow(row) {
       } else {
         const folder = await run("pick_folder");
         if (!folder) return;
-        item[key] = folder;
+        row.saved.item = { kind: opener || item.kind, folder };
       }
-      drawItems();
+      if (editing === current) drawItems();
     }));
   }
   li.append(label);
@@ -280,7 +323,7 @@ async function snapshotRows(id) {
   const { rows, chrome_error } = await run("snapshot");
   const own = rows.some((row) => row.used_by.includes(id));
   for (const row of rows) row.ticked = own ? row.used_by.includes(id) : !row.used_by.length;
-  if (chrome_error) $("error").textContent = `Chrome's tabs could not be read: ${chrome_error}.`;
+  if (chrome_error) $("error").textContent = `The browser's tabs could not be read: ${chrome_error}.`;
   return { rows, chrome_error };
 }
 
@@ -332,19 +375,27 @@ async function addWindow(kind) {
 }
 
 async function saveScreen() {
-  if (listing.error || editing) return; // never throw away an edit in progress
+  if (listing.error || editing || working || document.body.classList.contains("busy")) return; // never throw away an edit in progress
   const { rows } = await snapshotRows("");
+  if (editing) return;
   showEditor({ id: "", name: "", close_others: false }, rows);
 }
 
 $("new").onclick = saveScreen;
 $("cancel").onclick = showList;
 $("update").onclick = async () => {
-  const { rows, chrome_error } = await snapshotRows(editing.id);
-  // Without Chrome its saved tabs would silently disappear from the group.
+  const current = editing;
+  if (!current) return;
+  const { rows, chrome_error } = await snapshotRows(current.id);
+  if (editing !== current) return; // left meanwhile: these rows are not for the group shown now
+  // Without the browser its saved tabs would silently disappear from the group.
   const kept = chrome_error ? editing.rows.filter((row) => row.saved.item.kind === "Chrome") : [];
   if (kept.length) $("error").textContent += " The saved tabs were kept.";
-  editing.rows = [...kept, ...rows];
+  // A saved folder or file that no window shows now can be ticked again, without choosing it again.
+  const found = new Set(rows.map((row) => JSON.stringify(row.saved.item)));
+  const away = editing.rows.filter(({ saved: { item } }) => pathKey(item) && item[pathKey(item)] && !found.has(JSON.stringify(item)))
+    .map((row) => ({ saved: row.saved, ticked: false, title: "not open now" }));
+  editing.rows = [...kept, ...rows, ...away];
   drawItems();
 };
 $("add").onchange = () => {
@@ -359,23 +410,25 @@ $("add").onkeydown = (event) => {
   $("add").showPicker();
 };
 $("delete").onclick = () => {
+  if (!editing || $("confirm").open) return;
   $("confirm-title").textContent = `Delete “${editing.name}”?`;
   $("confirm").returnValue = ""; // Escape would leave the last answer
   $("confirm").showModal();
 };
 $("confirm").onclose = async () => {
-  if ($("confirm").returnValue !== "delete") return;
+  if ($("confirm").returnValue !== "delete" || !editing) return;
   await run("delete_group", { id: editing.id });
   showList();
   await refresh();
 };
 $("editor").onsubmit = async (event) => {
   event.preventDefault();
+  if (!editing) return;
   // The return key still reaches the form while a picker is open.
-  if (document.body.classList.contains("busy")) return;
+  if (document.body.classList.contains("busy") || working) return;
   const rows = editing.rows.filter((row) => row.ticked);
   // An address left in its field was meant to be saved too.
-  const unfinished = ({ saved: { item }, draft }) => item.kind === "Chrome" && (draft?.trim() || !item.tabs.length);
+  const unfinished = ({ saved: { item }, draft }) => item.kind === "Chrome" && draft?.trim();
   if (rows.some((row) => unfinished(row) && !addTab(row))) return;
   const group = {
     id: editing.id,
@@ -383,11 +436,10 @@ $("editor").onsubmit = async (event) => {
     close_others: $("close-others").checked,
     items: rows.map((row) => row.saved),
   };
-  const before = listing.groups.map((known) => known.group.id);
-  await run("save_group", { group, windows: rows.map((row) => row.window ?? null) });
+  const id = await run("save_group", { group, windows: rows.map((row) => row.window ?? null) });
   showList();
   await refresh();
-  selected = listing.groups.find((known) => !before.includes(known.group.id))?.group.id ?? selected;
+  if (listing.groups.some((known) => known.group.id === id)) selected = id;
   draw();
 };
 
@@ -399,11 +451,13 @@ window.addEventListener("keydown", (event) => {
   }
 });
 
-listen("changed", refresh);
+listen("changed", ({ payload }) => show(payload));
+listen("working", ({ payload }) => setWorking(payload));
+$("cancel-work").onclick = () => { setWorking("Stopping…"); invoke("cancel"); };
 listen("select", ({ payload }) => { selected = payload; draw(); });
 listen("save-screen", saveScreen);
 window.addEventListener("focus", () => { refresh(); checkUpdate(); });
-// Chrome connects, and windows close, without telling this screen.
+// The browser connects, and windows close, without telling this screen.
 setInterval(() => { if (!editing && !document.hidden) refresh(); }, 5000);
 refresh();
 checkUpdate();

@@ -21,19 +21,31 @@ pub struct Window {
 #[derive(Clone, Debug, serde::Deserialize)]
 pub struct ChromeWindow { pub id: i64, pub tabs: Vec<String>, pub frame: Rect, pub incognito: bool }
 
+/// What one look at the screen found.
+#[derive(Clone, Debug, Default)]
+pub struct Seen {
+    pub windows: Vec<Window>,
+    /// Apps that did not answer, so their windows are unknown.
+    pub stuck: Vec<String>,
+    /// Apps that run, with or without a window here. Empty where only windows can tell.
+    pub running: Vec<String>,
+}
+
 pub trait Platform {
-    fn windows(&self) -> Result<Vec<Window>, String>;
+    fn windows(&self) -> Result<Seen, String>;
     /// At least the windows that can show these items. Asking fewer apps is faster: a busy one answers late.
-    fn windows_for(&self, _items: &[&Item]) -> Result<Vec<Window>, String> { self.windows() }
+    fn windows_for(&self, _items: &[&Item]) -> Result<Seen, String> { self.windows() }
     fn open(&self, item: &Item) -> Result<(), String>;
-    /// Waits for the window that `open` produced. `before` holds the windows that were there already.
-    fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, timeout: Duration) -> Result<WindowId, String>;
+    /// Looks once for the window that `open` produced. `before` holds the windows that were there already.
+    /// `settled` means it has had enough time to appear as a new window.
+    fn find_opened(&self, item: &Item, before: &HashSet<WindowId>, settled: bool) -> Result<Option<WindowId>, String> {
+        Ok(crate::matching::find_opened(item, &self.windows_for(&[item])?.windows, before, settled))
+    }
     fn place(&self, id: WindowId, frame: Rect) -> Result<(), String>;
     /// Polite close. Err if the window is still open after 10 s.
     fn close(&self, id: WindowId) -> Result<(), String>;
-    fn quit_if_no_windows(&self, app: &str);
-    /// Apps that did not answer during the last `windows` or `windows_for` call, so their windows are unknown.
-    fn unresponsive(&self) -> Vec<String> { Vec::new() }
+    /// True if the app was asked to quit.
+    fn quit_if_no_windows(&self, app: &str) -> bool;
 }
 
 pub trait Browser {

@@ -19,6 +19,10 @@
       <div class="titlebar" data-tauri-drag-region></div>
       <div id="new-version" role="status"></div>
       <div id="setup"></div>
+      <div id="working" class="notice" role="status" hidden>
+        <span id="working-step" class="grow"></span>
+        <button type="button" id="cancel-work">Cancel</button>
+      </div>
       <p id="error" class="notice" role="alert"></p>
 
       <section id="detail" aria-live="polite">
@@ -28,7 +32,7 @@
       <form id="editor" hidden>
         <h1 id="editor-title"></h1>
         <div class="card">
-          <label class="row"><span class="grow">Name</span><input id="name" placeholder="Design" required /></label>
+          <label class="row"><span class="grow">Name</span><input id="name" placeholder="Design" maxlength="100" required /></label>
           <label class="row"><span class="grow">Close other groups when this opens</span><input type="checkbox" switch id="close-others" /></label>
         </div>
         <h2>Windows</h2>
@@ -37,7 +41,7 @@
         <p>
           <select id="add" aria-label="Add Window">
             <option value="">Add Window…</option>
-            <option value="Chrome">Chrome Window</option>
+            <option value="Chrome">Browser Window</option>
             <option value="App">App…</option>
             <option value="FileManager">Folder…</option>
             <option value="VsCode">Visual Studio Code Project…</option>

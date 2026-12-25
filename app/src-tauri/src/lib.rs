@@ -1,5 +1,6 @@
 pub mod chrome;
 pub mod commands;
+pub mod job;
 pub mod matching;
 pub mod model;
 pub mod platform;
@@ -8,11 +9,12 @@ mod tray;
 
 use base64::prelude::*;
 use commands::{Core, GroupView, Row};
+use job::{Job, Turn};
 use model::{Group, Item};
 use platform::{Browser, Platform};
 use serde::Serialize;
 use std::sync::Mutex;
-use switcher::Handle;
+use switcher::{Handle, Screen};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -28,7 +30,7 @@ struct Chrome(Result<chrome::ChromeBridge, String>);
 #[cfg(target_os = "windows")]
 impl Default for Chrome {
     fn default() -> Self {
-        Chrome(chrome::register_host().map_err(|e| format!("could not register with Chrome: {e}"))
+        Chrome(chrome::register_host().map_err(|e| format!("could not register with the browser: {e}"))
             .and_then(|_| chrome::ChromeBridge::listen(&chrome::default_endpoint())))
     }
 }
@@ -46,20 +48,26 @@ impl Browser for Chrome {
 }
 
 struct App {
+    /// Only a job holds this for long, so begin a job or check for one before locking it.
     core: Mutex<Core>,
+    turn: Turn,
+    /// Shown while a job runs.
+    last: Mutex<Listing>,
     platform: Native,
     chrome: Chrome,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Default)]
 struct Listing {
     groups: Vec<GroupView>,
     error: Option<String>,
     setup: Vec<Step>,
+    /// What is being opened or closed now.
+    working: Option<String>,
 }
 
 /// Something the user must still allow or install.
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 struct Step {
     title: &'static str,
     detail: String,
@@ -68,7 +76,7 @@ struct Step {
 }
 
 #[cfg(target_os = "macos")]
-fn setup_steps(app: &App) -> Vec<Step> {
+fn setup_steps(browser_error: Option<String>) -> Vec<Step> {
     let mut steps = Vec::new();
     if !platform::mac::has_permission(false) {
         // Run outside its bundle, macOS asks on behalf of the program that started it.
@@ -81,24 +89,24 @@ fn setup_steps(app: &App) -> Vec<Step> {
             settings: Some("windows"),
         });
     }
-    if let Err(e) = app.chrome.windows() {
-        steps.push(Step { title: "Allow Anchor to Use Google Chrome",
+    if let Some(e) = browser_error {
+        steps.push(Step { title: "Allow Anchor to Use Your Browser",
             detail: format!("Your tabs cannot be saved yet: {e}."), settings: Some("automation") });
     }
     steps
 }
 
 #[cfg(target_os = "windows")]
-fn setup_steps(app: &App) -> Vec<Step> {
-    let Err(e) = app.chrome.windows() else { return vec![] };
+fn setup_steps(browser_error: Option<String>) -> Vec<Step> {
+    let Some(e) = browser_error else { return vec![] };
     // The installer puts the extension next to the app. A copy run from source uses the one in the repository.
     let folder = std::env::current_exe().ok()
         .and_then(|exe| Some(exe.parent()?.join("extension")))
         .filter(|folder| folder.is_dir())
         .unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), r"\..\..\extension").into());
     vec![Step {
-        title: "Connect Google Chrome",
-        detail: format!("Open chrome://extensions, turn on Developer mode, choose Load unpacked and pick {}. \
+        title: "Connect Your Browser",
+        detail: format!("Anchor can save tabs from Google Chrome. In it, open chrome://extensions, turn on Developer mode, choose Load unpacked and pick {}. \
             It connects within 30 seconds ({e}).", folder.display()),
         settings: None,
     }]
@@ -127,68 +135,90 @@ async fn blocking<T: Send + 'static>(handle: AppHandle, work: impl FnOnce(&AppHa
 }
 
 /// Changes the groups or their windows, then updates the tray and the screen.
-fn change(handle: &AppHandle, work: impl FnOnce(&mut Core, &App) -> Result<(), String>) -> Result<(), String> {
+fn change<T>(handle: &AppHandle, work: impl FnOnce(&mut Core, &App, &Job) -> Result<T, String>) -> Result<T, String> {
     let app = handle.state::<App>();
-    let result = work(&mut app.core.lock().unwrap(), &app);
-    tray::refresh(handle);
-    let _ = handle.emit("changed", ());
+    let teller = handle.clone();
+    let running = app.turn.begin(Job::new(move |step| { let _ = teller.emit("working", step); }))?;
+    let result = work(&mut app.core.lock().unwrap(), &app, &running.job);
+    drop(running);
+    // Reading the screen can take seconds, and the answer is known already.
+    let handle = handle.clone();
+    std::thread::spawn(move || tray::refresh(&handle));
     result
 }
 
+/// The groups as they are now, or as they were if a job is changing them.
+fn look(app: &App) -> Listing {
+    let read = || {
+        let screen = Screen::read(&app.platform, &app.chrome);
+        let browser_error = match &screen {
+            Ok(screen) => screen.browser_error().cloned(),
+            Err(_) => app.chrome.windows().err(),
+        };
+        (screen, setup_steps(browser_error))
+    };
+    let fresh = app.turn.look(&app.core, read, |core, (screen, setup)| {
+        let listing = Listing { groups: core.view(screen), error: core.store.as_ref().err().cloned(), setup: setup.clone(), working: None };
+        *app.last.lock().unwrap() = listing.clone();
+        listing
+    });
+    fresh.unwrap_or_else(|step| Listing { working: Some(step), ..app.last.lock().unwrap().clone() })
+}
+
 #[tauri::command]
-async fn list_groups(handle: AppHandle) -> Result<Listing, String> {
-    blocking(handle, |_, app| {
-        let setup = setup_steps(app);
-        let mut core = app.core.lock().unwrap();
-        Listing {
-            groups: core.view(&app.platform, &app.chrome),
-            error: core.store.as_ref().err().cloned(),
-            setup,
-        }
-    }).await
+async fn list_groups(handle: AppHandle) -> Result<Listing, String> { blocking(handle, |_, app| look(app)).await }
+
+/// Stops the running job after the window it is at.
+#[tauri::command]
+async fn cancel(handle: AppHandle) -> Result<(), String> { blocking(handle, |_, app| app.turn.cancel()).await }
+
+/// The names Anchor itself can have in a list of apps.
+fn own_names(handle: &AppHandle) -> Vec<String> {
+    let exe = std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()));
+    exe.into_iter().chain([handle.package_info().name.clone(), "Anchor".into()]).collect()
 }
 
 #[derive(Serialize)]
 struct Snapshot {
     rows: Vec<Row>,
-    /// Why Chrome's tabs are missing from the rows.
+    /// Why the browser's tabs are missing from the rows.
     chrome_error: Option<String>,
 }
 
 #[tauri::command]
 async fn snapshot(handle: AppHandle) -> Result<Snapshot, String> {
     blocking(handle, |handle, app| {
-        let windows = app.platform.windows()?;
-        let mut own = vec![handle.package_info().name.clone()];
-        own.extend(std::env::current_exe().ok()
-            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned())));
+        let windows = app.platform.windows()?.windows;
         let (tabs, chrome_error) = match app.chrome.windows() {
             Ok(tabs) => (tabs, None),
             Err(e) => (vec![], Some(e)),
         };
-        Ok(Snapshot { rows: app.core.lock().unwrap().snapshot(&windows, &tabs, &own), chrome_error })
+        let _running = app.turn.begin(Job::default())?;
+        Ok(Snapshot { rows: app.core.lock().unwrap().snapshot(&windows, &tabs, &own_names(handle)), chrome_error })
     }).await?
 }
 
+/// Gives the id of the saved group.
 #[tauri::command]
-async fn save_group(handle: AppHandle, group: Group, windows: Vec<Option<Handle>>) -> Result<(), String> {
-    blocking(handle, |handle, _| change(handle, |core, _| core.save(group, windows))).await?
+async fn save_group(handle: AppHandle, group: Group, windows: Vec<Option<Handle>>) -> Result<String, String> {
+    blocking(handle, |handle, _| change(handle, |core, _, _| core.save(group, windows))).await?
 }
 
 #[tauri::command]
 async fn delete_group(handle: AppHandle, id: String) -> Result<(), String> {
-    blocking(handle, move |handle, _| change(handle, |core, _| core.delete(&id))).await?
+    blocking(handle, move |handle, _| change(handle, |core, _, _| core.delete(&id))).await?
+}
+
+/// `item` opens only that one of the group's items.
+#[tauri::command]
+async fn open_group(handle: AppHandle, id: String, item: Option<Item>) -> Result<(), String> {
+    blocking(handle, move |handle, _| change(handle, |core, app, job| core.open(&id, item.as_ref(), &app.platform, &app.chrome, job))).await?
 }
 
 #[tauri::command]
-async fn open_group(handle: AppHandle, id: String) -> Result<(), String> {
-    blocking(handle, move |handle, _| change(handle, |core, app| core.open(&id, &app.platform, &app.chrome))).await?
-}
-
-#[tauri::command]
-async fn close_group(handle: AppHandle, id: String, decision: String) -> Result<(), String> {
+async fn close_group(handle: AppHandle, id: String, item: Option<Item>, decision: String) -> Result<(), String> {
     blocking(handle, move |handle, _| {
-        change(handle, |core, app| core.close(&id, &decision, &app.platform, &app.chrome))
+        change(handle, |core, app, job| core.close(&id, item.as_ref(), &decision, &app.platform, &app.chrome, job))
     }).await?
 }
 
@@ -222,6 +252,8 @@ async fn pick_app(handle: AppHandle) -> Result<Option<Item>, String> {
         let name = bundle_name(&path).ok_or("this app could not be read")?;
         #[cfg(target_os = "windows")]
         let name = picked_app(&path)?;
+        // Closing the group would quit Anchor in the middle of it.
+        if own_names(handle).contains(&name) { return Err("Anchor cannot be part of a group".into()); }
         Ok(Some(commands::item_for_app(name)))
     }).await?
 }
@@ -275,11 +307,13 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .invoke_handler(tauri::generate_handler![list_groups, snapshot, save_group, delete_group, open_group, close_group, pick_folder, pick_document, pick_app, open_settings, item_icon, check_update, install_update])
+        .invoke_handler(tauri::generate_handler![list_groups, cancel, snapshot, save_group, delete_group, open_group, close_group, pick_folder, pick_document, pick_app, open_settings, item_icon, check_update, install_update])
         .setup(|app| {
             let dir = chrome::data_dir();
             app.manage(App {
                 core: Mutex::new(Core::new(dir.join("groups.json"))),
+                turn: Turn::default(),
+                last: Mutex::default(),
                 platform: Native::default(),
                 chrome: Chrome::default(),
             });

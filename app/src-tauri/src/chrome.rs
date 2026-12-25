@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -108,7 +108,8 @@ fn listener(endpoint: &str) -> io::Result<interprocess::local_socket::Listener> 
     ListenerOptions::new().name(name(endpoint)?).create_sync()
 }
 
-struct Connection { stream: Arc<Stream>, replies: Receiver<Value> }
+/// A thread writes the requests: a peer that stops reading would otherwise hold the caller forever.
+struct Connection { requests: Sender<Value>, replies: Receiver<Value> }
 
 pub struct ChromeBridge { connection: Arc<Mutex<Option<Connection>>>, next: AtomicU64 }
 
@@ -129,8 +130,14 @@ impl ChromeBridge {
                         if tx.send(value).is_err() { break; }
                     }
                 });
+                let (requests, queue) = channel::<Value>();
+                std::thread::spawn(move || {
+                    for message in queue {
+                        if write_frame(&mut &*stream, &message).is_err() { break; }
+                    }
+                });
                 // The newest connection wins: version 1 supports one Chrome profile.
-                *slot.lock().unwrap() = Some(Connection { stream, replies });
+                *slot.lock().unwrap() = Some(Connection { requests, replies });
             }
         });
         Ok(ChromeBridge { connection, next: AtomicU64::new(0) })
@@ -141,7 +148,7 @@ impl ChromeBridge {
         message["id"] = id.into();
         let mut slot = self.connection.lock().unwrap();
         let connection = slot.as_mut().ok_or("extension not connected")?;
-        if write_frame(&mut &*connection.stream, &message).is_err() {
+        if connection.requests.send(message).is_err() {
             *slot = None;
             return Err("extension not connected".into());
         }
@@ -150,9 +157,9 @@ impl ChromeBridge {
             match connection.replies.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(reply) if reply["id"] != id => continue, // a late answer to an earlier request
                 Ok(reply) if reply["ok"] == true => return Ok(reply["data"].clone()),
-                Ok(reply) => return Err(reply["data"].as_str().unwrap_or("Chrome refused").to_string()),
+                Ok(reply) => return Err(reply["data"].as_str().unwrap_or("the browser refused").to_string()),
                 // Busy, not gone: the connection stays.
-                Err(RecvTimeoutError::Timeout) => return Err("Chrome did not answer in time".into()),
+                Err(RecvTimeoutError::Timeout) => return Err("the browser did not answer in time".into()),
                 Err(RecvTimeoutError::Disconnected) => {
                     *slot = None;
                     return Err("extension not connected".into());
@@ -168,7 +175,7 @@ impl Browser for ChromeBridge {
     }
     fn open(&self, tabs: &[String], frame: Option<Rect>) -> Result<i64, String> {
         self.request(json!({ "cmd": "open", "tabs": tabs, "frame": frame }), 15)?
-            .as_i64().ok_or_else(|| "Chrome did not return a window".into())
+            .as_i64().ok_or_else(|| "the browser did not return a window".into())
     }
     fn close(&self, id: i64) -> Result<(), String> {
         self.request(json!({ "cmd": "close", "windowId": id }), 15).map(|_| ())
@@ -220,7 +227,7 @@ pub fn register_host() -> Result<(), String> {
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW: no console flash
             .args(["add", &key, "/ve", "/t", "REG_SZ", "/d"]).arg(&file).arg("/f")
             .status().map_err(|e| e.to_string())?;
-        if !status.success() { return Err("could not register with Chrome".into()); }
+        if !status.success() { return Err("could not register with the browser".into()); }
     }
     Ok(())
 }
@@ -293,5 +300,21 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         assert!(bridge.request(json!({ "cmd": "one" }), 0).unwrap_err().contains("in time"));
         assert_eq!(bridge.request(json!({ "cmd": "two" }), 5).unwrap(), "two");
+    }
+
+    #[test]
+    fn a_peer_that_stops_reading_cannot_hold_a_request_forever() {
+        let at = endpoint("deaf");
+        let bridge = Arc::new(ChromeBridge::listen(&at).unwrap());
+        let peer = connect(&at).unwrap();
+        assert!(trusted(&peer, &secret().unwrap()));
+        std::thread::sleep(Duration::from_millis(200));
+        let (done, answer) = channel();
+        std::thread::spawn(move || {
+            // More than the connection holds, so writing it waits for the peer.
+            let _ = done.send(bridge.request(json!({ "cmd": "x".repeat(8 * 1024 * 1024) }), 0));
+        });
+        assert!(answer.recv_timeout(Duration::from_secs(5)).expect("still waiting").is_err());
+        drop(peer);
     }
 }

@@ -52,7 +52,7 @@ fn command(item: &Item, code: Option<&str>, known: &HashMap<String, String>) -> 
                 None => format!("{other}.exe"),
             },
         }),
-        Item::Chrome { .. } => return Err("Chrome opens through the extension".into()),
+        Item::Chrome { .. } => return Err("the browser opens its tabs through the extension".into()),
     })
 }
 
@@ -101,7 +101,7 @@ pub use win32::{app_icon, picked_app, Win};
 mod win32 {
     use super::*;
     use crate::model::Rect;
-    use crate::platform::{Platform, SETTLE};
+    use crate::platform::{Platform, Seen};
     use crate::Pick;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
@@ -110,7 +110,7 @@ mod win32 {
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::*;
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, IVirtualDesktopManager, SHCreateItemFromParsingName,
@@ -120,13 +120,28 @@ mod win32 {
     #[derive(Default)]
     pub struct Win;
 
+    /// Runs `work` on a thread of its own, set up as the shell and its dialogs need it. Such a thread must not
+    /// be kept: while it handles no messages, it can hold up other programs that send one to every window.
+    /// None if it is not done in time.
+    fn on_shell_thread<T: Send + 'static>(limit: Option<Duration>, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+        let (send, done) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            let _ = send.send(work());
+        });
+        match limit {
+            Some(limit) => done.recv_timeout(limit).ok(),
+            None => done.recv().ok(),
+        }
+    }
+
     fn hwnd(id: WindowId) -> HWND { HWND(id.0 as usize as *mut _) }
 
     /// True when Windows cannot say.
     fn on_current_desktop(window: HWND) -> bool {
         unsafe {
             // Already initialised on this thread is fine.
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_ALL)
                 .and_then(|m| m.IsWindowOnCurrentVirtualDesktop(window))
                 .map_or(true, |on| on.as_bool())
@@ -210,13 +225,24 @@ mod win32 {
     // Exe paths are kept on disk so a saved app can be opened after it has quit.
     fn known_file() -> PathBuf { crate::chrome::data_dir().join("apps.json") }
 
+    /// The list is read and written from several threads. A half-written one would read as empty.
+    static KNOWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn known() -> HashMap<String, String> {
+        let _turn = KNOWN.lock().unwrap();
+        load_known()
+    }
+
+    fn load_known() -> HashMap<String, String> {
         std::fs::read_to_string(known_file()).ok()
             .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
     }
 
-    fn remember(known: &HashMap<String, String>) -> Result<(), String> {
-        let text = serde_json::to_string(known).map_err(|e| e.to_string())?;
+    fn remember(new: HashMap<String, String>) -> Result<(), String> {
+        let _turn = KNOWN.lock().unwrap();
+        let mut known = load_known();
+        known.extend(new);
+        let text = serde_json::to_string(&known).map_err(|e| e.to_string())?;
         std::fs::write(known_file(), text).map_err(|e| e.to_string())
     }
 
@@ -226,23 +252,20 @@ mod win32 {
             return Err("choose an app: a file whose name ends in .exe".into());
         }
         let app = app_name(exe);
-        let mut seen = known();
-        seen.insert(app.clone(), exe.into());
-        remember(&seen)?;
+        remember(HashMap::from([(app.clone(), exe.into())]))?;
         Ok(app)
     }
 
     /// The system's own folder, file or app picker. None if cancelled.
     pub(crate) fn choose(handle: &tauri::AppHandle, what: Pick) -> Result<Option<String>, String> {
         // Without an owner the dialog can open behind Anchor, which then seems to load forever.
-        let owner = handle.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| HWND(h.0));
-        show_dialog(owner, what).map_err(|e| format!("the file window could not be shown: {e}"))
+        let owner = handle.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as usize);
+        on_shell_thread(None, move || show_dialog(owner.map(|h| HWND(h as *mut _)), what))
+            .ok_or("the file window closed unexpectedly")?.map_err(|e| format!("the file window could not be shown: {e}"))
     }
 
     fn show_dialog(owner: Option<HWND>, what: Pick) -> windows::core::Result<Option<String>> {
         unsafe {
-            // Already initialised on this thread is fine.
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
             let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
             match what {
@@ -315,34 +338,33 @@ mod win32 {
     }
 
     impl Platform for Win {
-        fn windows(&self) -> Result<Vec<Window>, String> {
+        fn windows(&self) -> Result<Seen, String> {
             let mut handles: Vec<HWND> = Vec::new();
             unsafe { EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize)) }
                 .map_err(|e| e.to_string())?;
-            let mut seen = known();
-            let mut changed = false;
+            let seen = known();
+            let mut new = HashMap::new();
             let mut out = Vec::new();
             for handle in handles {
                 let Some((app, exe, title)) = describe(handle) else { continue };
                 if app_name(&exe) != "ApplicationFrameHost" && seen.get(&app) != Some(&exe) {
-                    seen.insert(app.clone(), exe);
-                    changed = true;
+                    new.insert(app.clone(), exe);
                 }
                 let tabs = tab_count(&app, handle);
                 out.push(Window { id: WindowId(handle.0 as usize as u64), app, title,
                     document: None, frame: frame(handle), tabs });
             }
-            if changed {
+            if !new.is_empty() {
                 // Losing this only costs reopening an app by name.
-                let _ = remember(&seen);
+                let _ = remember(new);
             }
-            Ok(out)
+            Ok(Seen { windows: out, ..Seen::default() })
         }
 
         fn open(&self, item: &Item) -> Result<(), String> {
             let seen = known();
             let launch = command(item, vscode_exe(&seen).as_deref(), &seen)?;
-            match launch {
+            on_shell_thread(Some(Duration::from_secs(20)), move || match launch {
                 Launch::Run(program, args) => std::process::Command::new(&program).args(&args)
                     // Set when started from a VS Code terminal; Code.exe would then act as plain Node.
                     .env_remove("ELECTRON_RUN_AS_NODE")
@@ -355,16 +377,11 @@ mod win32 {
                     // ShellExecute reports success as a value above 32.
                     (result.0 as usize > 32).then_some(()).ok_or_else(|| format!("could not open {target}"))
                 }
-            }
+            }).unwrap_or_else(|| Err("Windows has not opened it yet; it may be asking for your permission".into()))
         }
 
-        fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, timeout: Duration) -> Result<WindowId, String> {
-            let start = Instant::now();
-            while start.elapsed() < timeout {
-                if let Some(id) = pick(item, &self.windows()?, before, start.elapsed() > SETTLE) { return Ok(id); }
-                std::thread::sleep(Duration::from_millis(300));
-            }
-            Err("no window of its own appeared; if it opened in a window you already had, that one stays yours".into())
+        fn find_opened(&self, item: &Item, before: &HashSet<WindowId>, settled: bool) -> Result<Option<WindowId>, String> {
+            Ok(pick(item, &self.windows()?.windows, before, settled))
         }
 
         fn place(&self, id: WindowId, to: Rect) -> Result<(), String> {
@@ -374,14 +391,16 @@ mod win32 {
             }
             unsafe {
                 if IsIconic(window).as_bool() || IsZoomed(window).as_bool() {
-                    let _ = ShowWindow(window, SW_RESTORE);
+                    let _ = ShowWindowAsync(window, SW_RESTORE);
                 }
-                SetWindowPos(window, None, to.x, to.y, to.w, to.h, SWP_NOZORDER | SWP_NOACTIVATE)
+                // Asked, not waited for: an app that does not respond would hold Anchor for as long as it hangs.
+                SetWindowPos(window, None, to.x, to.y, to.w, to.h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS)
             }.map_err(|_| "the app would not move its window".into())
         }
 
         fn close(&self, id: WindowId) -> Result<(), String> {
             let window = hwnd(id);
+            if unsafe { IsHungAppWindow(window) }.as_bool() { return Err("the app is not responding".into()); }
             unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }
                 .map_err(|e| format!("could not close the window: {e}"))?;
             let start = Instant::now();
@@ -397,7 +416,7 @@ mod win32 {
 
         // Windows apps exit with their last window. Those that stay in the tray are left
         // running: the only way past that would be to force them.
-        fn quit_if_no_windows(&self, _app: &str) {}
+        fn quit_if_no_windows(&self, _app: &str) -> bool { false }
     }
 }
 

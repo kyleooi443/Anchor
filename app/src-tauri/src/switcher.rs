@@ -1,14 +1,15 @@
-use crate::matching::{app_of, certain, compare_tabs, find_chrome, find_window, Match};
+use crate::job::Job;
+use crate::matching::{app_of, certain, compare_tabs, find_chrome, find_window, label, Match};
 use crate::model::{Group, Item, Saved};
-use crate::platform::{Browser, ChromeWindow, Platform, Window, WindowId};
+use crate::platform::{Browser, ChromeWindow, Platform, Window, WindowId, SETTLE};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-const OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 20 });
 const CHROME_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 20 });
 /// Their tabs are not saved, so closing one of their windows would lose them.
-const OTHER_BROWSERS: [&str; 12] = ["Safari", "Firefox", "firefox", "Microsoft Edge", "msedge", "Arc",
+const BROWSERS: [&str; 13] = ["Google Chrome", "Safari", "Firefox", "firefox", "Microsoft Edge", "msedge", "Arc",
     "Brave Browser", "brave", "Opera", "opera", "Vivaldi", "vivaldi"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,6 +71,23 @@ impl Session {
         self.open.get(group)?.iter().find(|(i, _)| i == item).map(|(_, h)| *h)
     }
 
+    /// The saved item that this window shows, if an open group uses it.
+    pub fn item_of(&self, handle: Handle) -> Option<&Item> {
+        self.open.values().flatten().find(|(_, h)| *h == handle).map(|(item, _)| item)
+    }
+
+    /// These items were closed. A group with nothing left is no longer open.
+    fn release(&mut self, group: &Group) {
+        let gone = |item: &Item| group.items.iter().any(|s| &s.item == item);
+        if let Some(waiting) = self.restored.get_mut(&group.id) {
+            waiting.retain(|item| !gone(item));
+        }
+        if let Some(owned) = self.open.get_mut(&group.id) {
+            owned.retain(|(item, _)| !gone(item));
+            if owned.is_empty() { self.forget(&group.id); }
+        }
+    }
+
     /// Used for another saved item, by this group or any other.
     fn taken(&self, handle: Handle, item: &Item) -> bool {
         self.open.values().flatten().any(|(i, h)| *h == handle && i != item)
@@ -115,31 +133,52 @@ pub enum CloseOutcome { Closed, NeedsDecision { extra_tabs: Vec<String> }, Faile
 #[derive(Debug, PartialEq)]
 pub enum Status { Open, Partly, Closed, Unknown }
 
-struct Screen { apps: Vec<Window>, chrome: Result<Vec<ChromeWindow>, String>, stuck: Vec<String> }
+/// One item, whoever opened its window.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Running { Yes, No, Unknown }
+
+#[derive(Clone, Copy, PartialEq)]
+enum Asked {
+    Group,
+    /// The user pointed at this very item, so it need not be a window that the group opened.
+    Item,
+    /// The user did not name this group, so windows that merely match are left alone.
+    OtherGroup,
+}
+
+pub struct Screen { apps: Vec<Window>, chrome: Result<Vec<ChromeWindow>, String>, stuck: Vec<String>, running: Vec<String> }
 
 impl Screen {
-    fn read(p: &dyn Platform, b: &dyn Browser) -> Result<Screen, String> {
-        let apps = p.windows()?;
-        Ok(Screen { apps, chrome: b.windows(), stuck: p.unresponsive() })
+    pub fn read(p: &dyn Platform, b: &dyn Browser) -> Result<Screen, String> {
+        let seen = p.windows()?;
+        Ok(Screen { apps: seen.windows, chrome: b.windows(), stuck: seen.stuck, running: seen.running })
     }
+
+    pub fn browser_error(&self) -> Option<&String> { self.chrome.as_ref().err() }
 
     /// Reads only what these items need. Groups still to be found again need everything.
     fn read_for(items: &[&Item], s: &Session, p: &dyn Platform, b: &dyn Browser) -> Result<Screen, String> {
         if !s.restored.is_empty() {
             return Screen::read(p, b);
         }
-        let apps = p.windows_for(items)?;
+        let seen = p.windows_for(items)?;
         let chrome = if items.iter().any(|i| matches!(i, Item::Chrome { .. })) { b.windows() } else { Ok(vec![]) };
-        Ok(Screen { apps, chrome, stuck: p.unresponsive() })
+        Ok(Screen { apps: seen.windows, chrome, stuck: seen.stuck, running: seen.running })
     }
 
     /// Why this item's windows cannot be seen right now.
     fn unknown(&self, item: &Item) -> Option<String> {
         match (item, &self.chrome) {
-            (Item::Chrome { .. }, Err(e)) => Some(format!("Chrome cannot be read: {e}")),
+            (Item::Chrome { .. }, Err(e)) => Some(format!("the browser cannot be read: {e}")),
             (Item::Chrome { .. }, Ok(_)) => None,
             _ => self.stuck.iter().any(|a| a == app_of(item)).then(|| format!("{} is not responding", app_of(item))),
         }
+    }
+
+    /// Whether a plain app runs. Its windows may be used by other items, hidden or on another desktop.
+    fn running(&self, item: &Item) -> bool {
+        matches!(item, Item::App { app } if self.running.contains(app) || self.apps.iter().any(|w| &w.app == app))
     }
 
     fn has(&self, handle: Handle) -> bool {
@@ -179,7 +218,7 @@ fn resolve(item: &Item, group: &str, s: &Session, screen: &Screen) -> Match<Foun
 
 /// The Chrome window a saved item currently uses.
 pub fn chrome_window(item: &Item, group: &str, s: &Session, windows: &[ChromeWindow]) -> Option<i64> {
-    let screen = Screen { apps: vec![], chrome: Ok(windows.to_vec()), stuck: vec![] };
+    let screen = Screen { apps: vec![], chrome: Ok(windows.to_vec()), stuck: vec![], running: vec![] };
     match resolve(item, group, s, &screen) {
         Match::One(Found { handle: Handle::Chrome(id), .. }) => Some(id),
         _ => None,
@@ -196,15 +235,15 @@ fn missing_path(item: &Item) -> Option<&std::path::Path> {
 }
 
 /// Starts Chrome if it is not running: on Windows its extension can only answer then.
-fn read_screen_for(item: &Item, s: &Session, p: &dyn Platform, b: &dyn Browser) -> Result<Screen, String> {
+fn read_screen_for(item: &Item, s: &Session, p: &dyn Platform, b: &dyn Browser, job: &Job) -> Result<Screen, String> {
     let mut screen = Screen::read_for(&[item], s, p, b)?;
     let chrome = matches!(item, Item::Chrome { .. });
     if chrome && screen.chrome.is_err() && !screen.apps.iter().any(|w| w.app == "Google Chrome") {
-        // If it cannot start, the message about Chrome below says enough.
+        // If it cannot start, the message about the browser below says enough.
         let _ = p.open(&Item::App { app: "Google Chrome".into() });
         let start = Instant::now();
-        while screen.chrome.is_err() && start.elapsed() < CHROME_TIMEOUT {
-            std::thread::sleep(Duration::from_millis(500));
+        while screen.chrome.is_err() && start.elapsed() < CHROME_TIMEOUT && !job.cancelled() {
+            job.pause(Duration::from_millis(500));
             screen = Screen::read_for(&[item], s, p, b)?;
         }
     }
@@ -217,16 +256,18 @@ fn read_screen_for(item: &Item, s: &Session, p: &dyn Platform, b: &dyn Browser) 
 enum Opened {
     /// With a remark if the item did not open quite as saved.
     Done(Option<String>),
-    /// Asked to open. Holds the windows that were there already.
-    Waiting(HashSet<WindowId>),
+    Waiting(Waiting),
 }
 
-fn open_item(saved: &Saved, group: &str, s: &mut Session, p: &dyn Platform, b: &dyn Browser) -> Result<Opened, String> {
+/// Asked to open.
+struct Waiting { since: Instant, before: HashSet<WindowId> }
+
+fn open_item(saved: &Saved, group: &str, s: &mut Session, p: &dyn Platform, b: &dyn Browser, job: &Job) -> Result<Opened, String> {
     let item = &saved.item;
     if let Some(path) = missing_path(item) {
         return Err(format!("not found: {}", path.display()));
     }
-    let screen = read_screen_for(item, s, p, b)?;
+    let screen = read_screen_for(item, s, p, b, job)?;
     s.settle(&screen);
     let mut remark = None;
     let handle = match resolve(item, group, s, &screen) {
@@ -261,7 +302,7 @@ fn open_item(saved: &Saved, group: &str, s: &mut Session, p: &dyn Platform, b: &
 fn launch(item: &Item, screen: &Screen, p: &dyn Platform) -> Result<Opened, String> {
     let before = screen.apps.iter().map(|w| w.id).collect();
     p.open(item)?;
-    Ok(Opened::Waiting(before))
+    Ok(Opened::Waiting(Waiting { since: Instant::now(), before }))
 }
 
 fn use_window(saved: &Saved, group: &str, handle: Handle, s: &mut Session, p: &dyn Platform) -> Result<(), String> {
@@ -272,47 +313,59 @@ fn use_window(saved: &Saved, group: &str, handle: Handle, s: &mut Session, p: &d
     }
 }
 
-fn finish(saved: &Saved, group: &str, before: &HashSet<WindowId>, s: &mut Session, p: &dyn Platform) -> Result<(), String> {
-    let handle = Handle::App(p.wait_for(&saved.item, before, OPEN_TIMEOUT)?);
+fn finish(saved: &Saved, group: &str, waiting: &Waiting, s: &mut Session, p: &dyn Platform, job: &Job) -> Result<(), String> {
+    job.say(&format!("Opening {}…", label(&saved.item)));
+    let handle = loop {
+        // Counted from the launch: apps that start together also share the wait.
+        let waited = waiting.since.elapsed();
+        if let Some(id) = p.find_opened(&saved.item, &waiting.before, waited > SETTLE)? { break Handle::App(id); }
+        if job.cancelled() { return Ok(()); }
+        if waited >= OPEN_TIMEOUT {
+            return Err("no window of its own appeared; if it opened in a window you already had, that one stays yours".into());
+        }
+        job.pause(Duration::from_millis(300));
+    };
     if s.taken(handle, &saved.item) {
         return Err("it opened in a window that belongs to something else".into());
     }
     use_window(saved, group, handle, s, p)
 }
 
-pub fn open_group(g: &Group, all: &[Group], s: &mut Session, p: &dyn Platform, b: &dyn Browser) -> Vec<Failure> {
+pub fn open_group(g: &Group, all: &[Group], s: &mut Session, p: &dyn Platform, b: &dyn Browser, job: &Job) -> Vec<Failure> {
     let mut failures = Vec::new();
-    let mut waiting: Vec<(usize, HashSet<WindowId>)> = Vec::new();
+    let mut waiting: Vec<(usize, Waiting)> = Vec::new();
     for (index, saved) in g.items.iter().enumerate() {
         // Apps start together. New windows of one app could be mixed up, so those take turns.
         // Windows finds a document by its title, which any new window might share.
         let mixed_up = |other: &Item| app_of(other) == app_of(&saved.item)
             || [other, &saved.item].iter().any(|i| matches!(i, Item::Document { .. }));
         while let Some(at) = waiting.iter().position(|(i, _)| mixed_up(&g.items[*i].item)) {
-            let (first, before) = waiting.remove(at);
-            if let Err(reason) = finish(&g.items[first], &g.id, &before, s, p) {
+            let (first, asked) = waiting.remove(at);
+            if let Err(reason) = finish(&g.items[first], &g.id, &asked, s, p, job) {
                 failures.push(Failure { item: first, reason });
             }
         }
-        match open_item(saved, &g.id, s, p, b) {
+        if job.cancelled() { break; }
+        job.say(&format!("Opening {}…", label(&saved.item)));
+        match open_item(saved, &g.id, s, p, b, job) {
             Ok(Opened::Done(None)) => {}
-            Ok(Opened::Waiting(before)) => waiting.push((index, before)),
+            Ok(Opened::Waiting(asked)) => waiting.push((index, asked)),
             Ok(Opened::Done(Some(reason))) | Err(reason) => failures.push(Failure { item: index, reason }),
         }
     }
-    for (index, before) in waiting {
-        if let Err(reason) = finish(&g.items[index], &g.id, &before, s, p) {
+    for (index, asked) in waiting {
+        if let Err(reason) = finish(&g.items[index], &g.id, &asked, s, p, job) {
             failures.push(Failure { item: index, reason });
         }
     }
     failures.sort_by_key(|f| f.item);
     // After opening, so windows this group shares with the others are kept.
-    if g.close_others {
+    if g.close_others && !job.cancelled() {
         for other in all.iter().filter(|o| o.id != g.id) {
             if !s.is_open(&other.id) {
                 continue;
             }
-            let why = match close(other, s, p, b, CloseDecision::Ask, true) {
+            let why = match close(other, s, p, b, CloseDecision::Ask, Asked::OtherGroup, job) {
                 CloseOutcome::Closed => continue,
                 CloseOutcome::NeedsDecision { .. } => "it has new tabs; close it to choose what to do with them".to_string(),
                 CloseOutcome::Failed(f) => f.into_iter().map(|f| f.reason).collect::<Vec<_>>().join("; "),
@@ -323,12 +376,13 @@ pub fn open_group(g: &Group, all: &[Group], s: &mut Session, p: &dyn Platform, b
     failures
 }
 
-pub fn close_group(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: CloseDecision) -> CloseOutcome {
-    close(g, s, p, b, d, false)
+/// `one`: `g` holds only the item the user pointed at.
+pub fn close_group(g: &Group, one: bool, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: CloseDecision, job: &Job) -> CloseOutcome {
+    close(g, s, p, b, d, if one { Asked::Item } else { Asked::Group }, job)
 }
 
-/// `remembered_only`: the user did not name this group, so windows that merely match are left alone.
-fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: CloseDecision, remembered_only: bool) -> CloseOutcome {
+fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: CloseDecision, asked: Asked, job: &Job) -> CloseOutcome {
+    job.say(&format!("Closing {}…", if asked == Asked::Item { label(&g.items[0].item) } else { g.name.clone() }));
     let items: Vec<&Item> = g.items.iter().map(|saved| &saved.item).collect();
     let screen = match Screen::read_for(&items, s, p, b) {
         Ok(screen) => screen,
@@ -345,17 +399,33 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
             continue;
         }
         let found = match resolve(item, &g.id, s, &screen) {
-            Match::One(found) if found.remembered || !remembered_only => found,
-            Match::Ambiguous if !remembered_only => {
+            Match::One(found) if found.remembered || asked != Asked::OtherGroup => found,
+            Match::Ambiguous if asked == Asked::Item && matches!(item, Item::App { app } if !BROWSERS.contains(&app.as_str())) => {
+                // The user pointed at the app itself, so all its windows, except those other items use.
+                targets.extend(screen.apps.iter()
+                    .filter(|w| w.app == app_of(item) && !s.taken(Handle::App(w.id), item))
+                    .map(|w| (index, Handle::App(w.id))));
+                continue;
+            }
+            Match::Missing if asked == Asked::Item && screen.running(item) => {
+                if screen.apps.iter().any(|w| w.app == app_of(item)) {
+                    fail("another saved item uses its window; close that one".into());
+                } else if !p.quit_if_no_windows(app_of(item)) {
+                    fail("its windows are on another desktop or in full screen; close it there".into());
+                }
+                continue;
+            }
+            Match::Ambiguous if asked != Asked::OtherGroup => {
                 fail("several windows match; not closed".into());
                 continue;
             }
             _ => continue,
         };
         if s.owners(found.handle).iter().any(|id| *id != g.id) {
+            if asked == Asked::Item { fail("another open group uses this window, so it stays open".into()); }
             continue;
         }
-        if !found.sure {
+        if !found.sure && asked != Asked::Item {
             fail("this window may not be the group's; close it yourself".into());
             continue;
         }
@@ -366,9 +436,10 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
             }
             extra_tabs.extend(extra);
         }
-        if let Some(window) = screen.apps.iter().find(|w| Handle::App(w.id) == found.handle) {
-            if OTHER_BROWSERS.contains(&window.app.as_str()) {
-                fail("only Chrome tabs are saved, so this browser's window is not closed".into());
+        let pointed_at_app = asked == Asked::Item && matches!(item, Item::App { .. });
+        if let Some(window) = screen.apps.iter().find(|w| Handle::App(w.id) == found.handle).filter(|_| !pointed_at_app) {
+            if BROWSERS.contains(&window.app.as_str()) {
+                fail("its tabs are not saved in this group, so the browser is not closed".into());
                 continue;
             }
             if window.tabs > 1 {
@@ -384,6 +455,9 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
     }
     let mut apps: Vec<String> = Vec::new();
     for (index, handle) in targets {
+        // What is still open keeps belonging to the group.
+        if job.cancelled() { return CloseOutcome::Failed(failures); }
+        job.say(&format!("Closing {}…", label(&g.items[index].item)));
         let result = match handle {
             Handle::App(id) => p.close(id),
             Handle::Chrome(id) => b.close(id),
@@ -401,33 +475,43 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
         p.quit_if_no_windows(app);
     }
     if failures.is_empty() {
-        s.open.remove(&g.id);
+        s.release(g);
         CloseOutcome::Closed
     } else {
         CloseOutcome::Failed(failures)
     }
 }
 
-/// Reads the screen once for all groups, because this runs every few seconds.
-pub fn statuses(groups: &[Group], s: &mut Session, p: &dyn Platform, b: &dyn Browser) -> Vec<Status> {
-    let Ok(screen) = Screen::read(p, b) else { return groups.iter().map(|_| Status::Unknown).collect() };
-    s.settle(&screen);
+/// The status of each group and of each of its items.
+pub fn statuses(groups: &[Group], s: &mut Session, screen: &Result<Screen, String>) -> Vec<(Status, Vec<Running>)> {
+    let Ok(screen) = screen else {
+        return groups.iter().map(|g| (Status::Unknown, vec![Running::Unknown; g.items.len()])).collect();
+    };
+    s.settle(screen);
     groups.iter().map(|g| {
         let present = g.items.iter()
-            .filter(|saved| matches!(resolve(&saved.item, &g.id, s, &screen), Match::One(f) if f.sure))
+            .filter(|saved| matches!(resolve(&saved.item, &g.id, s, screen), Match::One(f) if f.sure))
             .count();
-        match present {
+        let status = match present {
             0 => Status::Closed,
             n if n == g.items.len() => Status::Open,
             _ => Status::Partly,
-        }
+        };
+        let items = g.items.iter().map(|Saved { item, .. }| {
+            if screen.unknown(item).is_some() { Running::Unknown }
+            else if screen.running(item) || !matches!(resolve(item, &g.id, s, screen), Match::Missing) { Running::Yes }
+            else { Running::No }
+        }).collect();
+        (status, items)
     }).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::job::Turn;
     use crate::model::Rect;
+    use crate::platform::Seen;
     use std::cell::{Cell, RefCell};
 
     #[derive(Default)]
@@ -439,6 +523,9 @@ mod tests {
         quit: RefCell<Vec<String>>,
         browser_down: Cell<bool>,
         stuck: RefCell<Vec<String>>,
+        running: RefCell<Vec<String>>,
+        /// Its windows are on another desktop.
+        hidden: Cell<bool>,
         refuses: RefCell<Option<String>>,
         /// What was opened and waited for, in order.
         log: RefCell<Vec<String>>,
@@ -460,11 +547,15 @@ mod tests {
     }
 
     impl Platform for Fake {
-        fn windows(&self) -> Result<Vec<Window>, String> { Ok(self.windows.borrow().clone()) }
+        fn windows(&self) -> Result<Seen, String> {
+            Ok(Seen { windows: self.windows.borrow().clone(), stuck: self.stuck.borrow().clone(), running: self.running.borrow().clone() })
+        }
         // Sees no more than it has to, as on the Mac.
-        fn windows_for(&self, items: &[&Item]) -> Result<Vec<Window>, String> {
+        fn windows_for(&self, items: &[&Item]) -> Result<Seen, String> {
             let apps = crate::matching::apps_of(items);
-            Ok(Platform::windows(self)?.into_iter().filter(|w| apps.as_ref().is_none_or(|a| a.contains(&w.app.as_str()))).collect())
+            let mut seen = Platform::windows(self)?;
+            seen.windows.retain(|w| apps.as_ref().is_none_or(|a| a.contains(&w.app.as_str())));
+            Ok(seen)
         }
         fn open(&self, item: &Item) -> Result<(), String> {
             self.log.borrow_mut().push(format!("open {}", app_of(item)));
@@ -482,9 +573,9 @@ mod tests {
             }
             Ok(())
         }
-        fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, _: Duration) -> Result<WindowId, String> {
+        fn find_opened(&self, item: &Item, before: &HashSet<WindowId>, _: bool) -> Result<Option<WindowId>, String> {
             self.log.borrow_mut().push(format!("wait {}", app_of(item)));
-            crate::matching::find_opened(item, &self.windows.borrow(), before, true).ok_or_else(|| "none".into())
+            Ok(crate::matching::find_opened(item, &self.windows.borrow(), before, true))
         }
         fn place(&self, _: WindowId, _: Rect) -> Result<(), String> { Ok(()) }
         fn close(&self, id: WindowId) -> Result<(), String> {
@@ -495,8 +586,7 @@ mod tests {
             self.windows.borrow_mut().retain(|w| w.id != id);
             Ok(())
         }
-        fn quit_if_no_windows(&self, app: &str) { self.quit.borrow_mut().push(app.into()); }
-        fn unresponsive(&self) -> Vec<String> { self.stuck.borrow().clone() }
+        fn quit_if_no_windows(&self, app: &str) -> bool { self.quit.borrow_mut().push(app.into()); !self.hidden.get() }
     }
 
     impl Browser for Fake {
@@ -528,10 +618,16 @@ mod tests {
         std::fs::create_dir_all(&p).unwrap();
         p
     }
-    fn open(g: &Group, s: &mut Session, f: &Fake) -> Vec<Failure> { open_group(g, std::slice::from_ref(g), s, f, f) }
-    fn close(g: &Group, s: &mut Session, f: &Fake, d: CloseDecision) -> CloseOutcome { close_group(g, s, f, f, d) }
+    fn open(g: &Group, s: &mut Session, f: &Fake) -> Vec<Failure> { open_group(g, std::slice::from_ref(g), s, f, f, &Job::default()) }
+    fn close(g: &Group, s: &mut Session, f: &Fake, d: CloseDecision) -> CloseOutcome { close_group(g, false, s, f, f, d, &Job::default()) }
+    fn close_item(item: Item, s: &mut Session, f: &Fake) -> CloseOutcome {
+        close_group(&group("g", vec![item]), true, s, f, f, CloseDecision::Ask, &Job::default())
+    }
+    fn running(g: &Group, s: &mut Session, f: &Fake) -> Vec<Running> {
+        statuses(std::slice::from_ref(g), s, &Screen::read(f, f)).remove(0).1
+    }
     fn status(g: &Group, s: &mut Session, p: &Fake, b: &Fake) -> Status {
-        statuses(std::slice::from_ref(g), s, p, b).remove(0)
+        statuses(std::slice::from_ref(g), s, &Screen::read(p, b)).remove(0).0
     }
     fn restarted(s: &Session, groups: &[Group]) -> Session { Session::restore(&s.open_ids(), groups) }
 
@@ -590,7 +686,7 @@ mod tests {
         let f = Fake::default();
         f.browser_down.set(true);
         let failures = open(&group("g", vec![tabs(&["a"]), app("Notes")]), &mut Session::default(), &f);
-        assert!(failures.len() == 1 && failures[0].reason.contains("Chrome cannot be read"));
+        assert!(failures.len() == 1 && failures[0].reason.contains("the browser cannot be read"));
         assert!(f.has("Notes"));
     }
 
@@ -751,7 +847,7 @@ mod tests {
         open(&a, &mut s, &f);
         open(&extra, &mut s, &f);
         f.chrome.borrow_mut()[0].tabs.push("new".into());
-        let failures = open_group(&b, &[a, extra, never_opened, b.clone()], &mut s, &f, &f);
+        let failures = open_group(&b, &[a, extra, never_opened, b.clone()], &mut s, &f, &f, &Job::default());
         assert!(!f.has("Notes"));
         assert!(f.has("Mine") && f.has("Maps"));
         assert_eq!(f.chrome.borrow().len(), 1);
@@ -773,7 +869,7 @@ mod tests {
         f.browser_down.set(true);
         status(&b, &mut s, &f, &f);
         f.browser_down.set(false);
-        assert_eq!(open_group(&b, &all, &mut s, &f, &f), vec![]);
+        assert_eq!(open_group(&b, &all, &mut s, &f, &f, &Job::default()), vec![]);
         assert_eq!(f.chrome.borrow().iter().map(|w| w.tabs[0].clone()).collect::<Vec<_>>(), ["mine"]);
     }
 
@@ -784,5 +880,174 @@ mod tests {
         open(&g, &mut s, &f);
         close(&g, &mut s, &f, CloseDecision::Ask);
         assert_eq!(*f.quit.borrow(), vec!["Notes".to_string()]);
+    }
+
+    #[test]
+    fn each_item_says_whether_it_runs_whoever_opened_it() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        f.add("Notes", "", None);
+        f.add("Notes", "", None);
+        f.running.borrow_mut().push("Music".into()); // no window here
+        f.stuck.borrow_mut().push("Mail".into());
+        let g = group("g", vec![app("Notes"), app("Music"), app("Mail"), app("Maps"), tabs(&["a"])]);
+        assert_eq!(running(&g, &mut s, &f), [Running::Yes, Running::Yes, Running::Unknown, Running::No, Running::No]);
+        f.browser_down.set(true);
+        assert_eq!(running(&g, &mut s, &f)[4], Running::Unknown);
+    }
+
+    #[test]
+    fn one_item_closes_alone_and_the_rest_stays_the_groups() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        let g = group("g", vec![app("Notes"), app("Maps")]);
+        open(&g, &mut s, &f);
+        assert_eq!(close_item(app("Notes"), &mut s, &f), CloseOutcome::Closed);
+        assert!(!f.has("Notes") && f.has("Maps"));
+        assert_eq!(status(&g, &mut s, &f, &f), Status::Partly);
+        assert_eq!(close_item(app("Maps"), &mut s, &f), CloseOutcome::Closed);
+        assert!(!s.is_open("g"));
+    }
+
+    #[test]
+    fn an_app_the_user_points_at_closes_even_if_anchor_did_not_open_it() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        for _ in 0..2 { f.add("Notes", "", None); }
+        assert_eq!(close_item(app("Notes"), &mut s, &f), CloseOutcome::Closed);
+        assert!(!f.has("Notes"));
+        // Several browser windows would lose many tabs at once.
+        for _ in 0..2 { f.add("Safari", "", None); }
+        assert!(matches!(close_item(app("Safari"), &mut s, &f), CloseOutcome::Failed(_)));
+        f.windows.borrow_mut().pop();
+        assert_eq!(close_item(app("Safari"), &mut s, &f), CloseOutcome::Closed);
+    }
+
+    #[test]
+    fn closing_one_item_leaves_another_groups_window_and_says_so() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        open(&group("other", vec![app("Notes")]), &mut s, &f);
+        let mut mine = Session::default();
+        std::mem::swap(&mut mine, &mut s);
+        assert!(matches!(close_item(app("Notes"), &mut mine, &f), CloseOutcome::Failed(_)));
+        assert!(f.has("Notes"));
+    }
+
+    #[test]
+    fn an_app_without_windows_here_is_asked_to_quit() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        f.running.borrow_mut().push("Music".into());
+        assert_eq!(close_item(app("Music"), &mut s, &f), CloseOutcome::Closed);
+        assert_eq!(*f.quit.borrow(), ["Music"]);
+        f.hidden.set(true);
+        let CloseOutcome::Failed(failures) = close_item(app("Music"), &mut s, &f) else { panic!() };
+        assert!(failures[0].reason.contains("another desktop"));
+    }
+
+    #[test]
+    fn a_group_never_closes_a_browser_saved_without_its_tabs() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        let g = group("g", vec![app("Safari")]);
+        open(&g, &mut s, &f);
+        f.add("Google Chrome", "", None);
+        let chrome = group("c", vec![app("Google Chrome")]);
+        s.own("c", &chrome.items[0].item, Handle::App(f.windows.borrow()[1].id));
+        for g in [g, chrome] {
+            assert!(matches!(close(&g, &mut s, &f, CloseDecision::Ask), CloseOutcome::Failed(_)));
+        }
+        assert_eq!(f.windows.borrow().len(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_job_opens_and_closes_nothing_more() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        let g = group("g", vec![app("Notes"), app("Maps")]);
+        open(&g, &mut s, &f);
+        let turn = Turn::default();
+        let stopped = turn.begin(Job::default()).ok().unwrap();
+        turn.cancel();
+        let out = close_group(&g, false, &mut s, &f, &f, CloseDecision::Ask, &stopped.job);
+        assert_eq!(out, CloseOutcome::Failed(vec![]));
+        assert_eq!(status(&g, &mut s, &f, &f), Status::Open);
+        let more = group("m", vec![app("Mail")]);
+        assert_eq!(open_group(&more, std::slice::from_ref(&more), &mut s, &f, &f, &stopped.job), vec![]);
+        assert!(!f.has("Mail"));
+    }
+
+    #[test]
+    fn an_app_that_never_shows_a_window_is_given_up_on() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        // Opening Chrome as an app shows nothing in this fake.
+        let failures = open(&group("g", vec![app("Google Chrome"), app("Notes")]), &mut s, &f);
+        assert!(failures.len() == 1 && failures[0].reason.contains("no window"));
+        assert!(f.has("Notes"));
+    }
+
+    /// Thousands of random clicks on a computer that keeps misbehaving.
+    #[test]
+    fn mashing_buttons_never_breaks_the_groups_or_loses_unsaved_tabs() {
+        use crate::commands::Core;
+        for seed in 1..=60u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut roll = move |sides: usize| {
+                state ^= state << 13; state ^= state >> 7; state ^= state << 17;
+                (state % sides as u64) as usize
+            };
+            let file = std::env::temp_dir().join(format!("wg-mash-{}-{seed}.json", std::process::id()));
+            let _ = std::fs::remove_file(&file);
+            let _ = std::fs::remove_file(file.with_extension("open.json"));
+            let (f, mut core) = (Fake::default(), Core::new(file.clone()));
+            let any = |roll: &mut dyn FnMut(usize) -> usize| match roll(8) {
+                0 => app("Notes"), 1 => app("Maps"), 2 => app("Safari"), 3 => app("Google Chrome"),
+                4 => tabs(&["a", "b"]), 5 => tabs(&[]),
+                6 => Item::VsCode { folder: folder("mash") },
+                _ => Item::VsCode { folder: Default::default() },
+            };
+            for step in 0..150 {
+                let ids: Vec<String> = core.store.as_ref().unwrap().groups.iter().map(|g| g.id.clone()).collect();
+                let id = if ids.is_empty() { "none".to_string() } else { ids[roll(ids.len())].clone() };
+                let item = [None, Some(any(&mut roll))][roll(2)].clone();
+                let (turn, cancel) = (Turn::default(), roll(8) == 0);
+                let running = turn.begin(Job::default()).ok().unwrap();
+                if cancel { turn.cancel(); }
+                let precious = |f: &Fake| f.chrome.borrow().iter().flat_map(|w| w.tabs.clone()).filter(|t| t.starts_with("new")).count();
+                let before = precious(&f);
+                match roll(16) {
+                    0 | 1 if ids.len() < 4 => {
+                        let items = (0..1 + roll(5)).map(|_| any(&mut roll)).collect();
+                        let mut g = group("", items);
+                        g.name = "x".into();
+                        g.close_others = roll(2) == 0;
+                        // Handles from nowhere: a window that closed while the user was saving.
+                        let picked = (0..roll(7)).map(|_| [None, Some(Handle::App(WindowId(100 + roll(40) as u64)))][roll(2)]).collect();
+                        core.save(g, picked).unwrap();
+                    }
+                    2 if roll(3) == 0 => { let _ = core.delete(&id); }
+                    3 => { f.add(["Notes", "Maps", "Safari", "Code"][roll(4)], "", None); }
+                    4 => { let n = f.windows.borrow().len(); if n > 0 { f.windows.borrow_mut().remove(roll(n)); } }
+                    5 => { let mut c = f.chrome.borrow_mut(); let n = c.len(); if n > 0 { c[roll(n)].tabs.push(format!("new{step}")); } }
+                    6 => f.browser_down.set(roll(2) == 0),
+                    7 => *f.stuck.borrow_mut() = if roll(2) == 0 { vec!["Notes".into()] } else { vec![] },
+                    8 => *f.refuses.borrow_mut() = (roll(2) == 0).then(|| "Maps".into()),
+                    9 => { f.hidden.set(roll(2) == 0); *f.running.borrow_mut() = if roll(2) == 0 { vec!["Notes".into()] } else { vec![] }; }
+                    10 => core = Core::new(file.clone()), // quit and opened again
+                    11 | 12 => { let _ = core.open(&id, item.as_ref(), &f, &f, &running.job); }
+                    _ => {
+                        let how = ["ask", "keep", "nonsense"][roll(3)];
+                        let _ = core.close(&id, item.as_ref(), how, &f, &f, &running.job);
+                        assert_eq!(precious(&f), before, "seed {seed} step {step}: closed a tab nobody saved");
+                    }
+                }
+                let screen = Screen::read(&f, &f);
+                for view in core.view(&screen) {
+                    assert_eq!(view.items.len(), view.group.items.len());
+                    assert_eq!(view.windows.len(), view.group.items.len());
+                    assert!(!view.group.items.is_empty());
+                    for (at, a) in view.group.items.iter().enumerate() {
+                        assert!(view.group.items[..at].iter().all(|b| a.item != b.item), "seed {seed}: the same item twice");
+                    }
+                }
+            }
+            assert!(crate::model::Store::load(&file).is_ok());
+            let _ = std::fs::remove_file(&file);
+            let _ = std::fs::remove_file(file.with_extension("open.json"));
+        }
     }
 }

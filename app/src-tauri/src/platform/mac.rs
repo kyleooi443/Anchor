@@ -1,6 +1,6 @@
 use crate::Pick;
-use super::{Browser, ChromeWindow, Platform, Window, WindowId, SETTLE};
-use crate::matching::{apps_of, find_opened};
+use super::{Browser, ChromeWindow, Platform, Seen, Window, WindowId};
+use crate::matching::apps_of;
 use crate::model::{Item, Rect};
 use accessibility_sys::*;
 use core_foundation::array::CFArray;
@@ -16,7 +16,6 @@ use objc2::{AnyThread, MainThreadMarker};
 use objc2_foundation::{NSArray, NSBundle, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_app_kit::{NSApplicationActivationPolicy, NSBitmapImageFileType, NSBitmapImageRep, NSDeviceRGBColorSpace,
     NSGraphicsContext, NSModalResponseOK, NSOpenPanel, NSRunningApplication, NSWindow, NSWorkspace};
-use std::collections::HashSet;
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -59,11 +58,7 @@ end timeout"#;
 
 /// Empty if Automation is refused or times out: the window then has no folder and is never matched.
 fn finder_windows() -> String {
-    std::process::Command::new("/usr/bin/osascript").args(["-e", FINDER_WINDOWS]).output()
-        .ok().filter(|o| o.status.success())
-        // osascript ends even an empty answer with a line break.
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim_end_matches('\n').to_string())
-        .unwrap_or_default()
+    osascript(&["-e", FINDER_WINDOWS], ANSWER).unwrap_or_default()
 }
 
 /// The folder URL of the window with this title, told apart by position. None if unsure.
@@ -290,7 +285,6 @@ unsafe impl Send for Element {}
 #[derive(Default)]
 pub struct Mac {
     seen: Mutex<Vec<(i32, Element)>>,
-    stuck: Mutex<Vec<String>>,
     finder: Mutex<(FinderKey, String)>,
 }
 
@@ -327,13 +321,16 @@ impl Mac {
     }
 
     /// Reads the windows of these apps, or of all of them.
-    fn read(&self, apps: Option<Vec<&str>>) -> Result<Vec<Window>, String> {
+    fn read(&self, apps: Option<Vec<&str>>) -> Result<Seen, String> {
         if !has_permission(false) {
             return Err("allow this app under Privacy & Security > Device Control and Data Access".into());
         }
         let mut out = Vec::new();
         let mut stuck = Vec::new();
-        for (app, pid, _) in regular_apps() {
+        let regular = regular_apps();
+        // Finder always runs, so only its windows say anything.
+        let running = regular.iter().map(|(app, ..)| app.clone()).filter(|app| app != "Finder").collect();
+        for (app, pid, _) in regular {
             if apps.as_ref().is_some_and(|wanted| !wanted.contains(&app.as_str())) { continue; }
             let Some(windows) = app_windows(pid) else {
                 stuck.push(app);
@@ -356,34 +353,20 @@ impl Mac {
                 self.add_folders(&mut out[first..]);
             }
         }
-        *self.stuck.lock().unwrap() = stuck;
-        Ok(out)
+        Ok(Seen { windows: out, stuck, running })
     }
 }
 
 impl Platform for Mac {
-    fn windows(&self) -> Result<Vec<Window>, String> { self.read(None) }
+    fn windows(&self) -> Result<Seen, String> { self.read(None) }
 
-    fn windows_for(&self, items: &[&Item]) -> Result<Vec<Window>, String> { self.read(apps_of(items)) }
-
-    fn unresponsive(&self) -> Vec<String> { self.stuck.lock().unwrap().clone() }
+    fn windows_for(&self, items: &[&Item]) -> Result<Seen, String> { self.read(apps_of(items)) }
 
     fn open(&self, item: &Item) -> Result<(), String> {
         let (program, args) = command(item)?;
-        let status = std::process::Command::new(&program).args(&args).status()
-            .map_err(|e| format!("{program}: {e}"))?;
+        let mut child = std::process::Command::new(&program).args(&args).spawn().map_err(|e| format!("{program}: {e}"))?;
+        let status = finish(&mut child, ANSWER)?;
         status.success().then_some(()).ok_or_else(|| format!("could not open with {program}"))
-    }
-
-    fn wait_for(&self, item: &Item, before: &HashSet<WindowId>, timeout: Duration) -> Result<WindowId, String> {
-        let start = Instant::now();
-        while start.elapsed() < timeout {
-            if let Some(id) = find_opened(item, &self.windows_for(&[item])?, before, start.elapsed() > SETTLE) {
-                return Ok(id);
-            }
-            std::thread::sleep(Duration::from_millis(300));
-        }
-        Err("its window did not appear".into())
     }
 
     fn place(&self, id: WindowId, frame: Rect) -> Result<(), String> {
@@ -422,13 +405,15 @@ impl Platform for Mac {
         Ok(())
     }
 
-    fn quit_if_no_windows(&self, app: &str) {
-        if app == "Finder" { return; }
+    fn quit_if_no_windows(&self, app: &str) -> bool {
+        if app == "Finder" { return false; }
+        let mut asked = false;
         for (name, pid, running) in regular_apps() {
             if name == app && app_windows(pid).is_some_and(|w| w.is_empty()) && !has_hidden_windows(pid) {
-                running.terminate(); // a request: the app can still ask to save or refuse
+                asked |= running.terminate(); // a request: the app can still ask to save or refuse
             }
         }
+        asked
     }
 }
 
@@ -482,34 +467,46 @@ fn chrome_pid() -> Option<i32> {
     own_chrome(&running)
 }
 
-fn chrome_script(script: &str, args: &[String], limit: Duration) -> Result<String, String> {
+/// Waits for a program, and stops it if it takes longer: one waiting for an answer would hold Anchor too.
+fn finish(child: &mut std::process::Child, limit: Duration) -> Result<std::process::ExitStatus, String> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { return Ok(status); }
+        if start.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("no answer in time".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// What the script prints.
+fn osascript(args: &[&str], limit: Duration) -> Result<String, String> {
     use std::io::Read;
     use std::process::Stdio;
-    let mut child = std::process::Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", script, "--"]).args(args)
+    let mut child = std::process::Command::new("/usr/bin/osascript").args(args)
         .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     // Read while it runs: a full pipe would stop it.
     let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let out = std::thread::spawn(move || { let mut s = Vec::new(); let _ = out.read_to_end(&mut s); s });
     let err = std::thread::spawn(move || { let mut s = Vec::new(); let _ = err.read_to_end(&mut s); s });
-    let start = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { break status; }
-        if start.elapsed() > limit {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Chrome did not answer in time".into());
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let status = finish(&mut child, limit)?;
+    // osascript ends even an empty answer with a line break.
     let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).trim_end_matches('\n').to_string();
     if status.success() { Ok(text(out.join().unwrap_or_default())) }
-    else { Err(chrome_error(&text(err.join().unwrap_or_default()))) }
+    else { Err(text(err.join().unwrap_or_default())) }
+}
+
+fn chrome_script(script: &str, args: &[String], limit: Duration) -> Result<String, String> {
+    let mut all = vec!["-l", "JavaScript", "-e", script, "--"];
+    all.extend(args.iter().map(String::as_str));
+    osascript(&all, limit).map_err(|e| chrome_error(&e))
 }
 
 fn chrome_error(message: &str) -> String {
     if message.contains("-1743") {
-        "allow Anchor to control Google Chrome in Privacy & Security > Automation".into()
+        "allow Anchor to control your browser, Google Chrome, in Privacy & Security > Automation".into()
     } else {
         message.trim().to_string()
     }
@@ -535,7 +532,8 @@ impl Browser for Chrome {
     fn open(&self, tabs: &[String], frame: Option<Rect>) -> Result<i64, String> {
         if chrome_pid().is_none() {
             // A new copy: a tool's Chrome may be running, and that one is not the user's.
-            let started = std::process::Command::new("open").args(["-n", "-b", CHROME]).status();
+            let started = std::process::Command::new("open").args(["-n", "-b", CHROME]).spawn()
+                .map_err(|e| e.to_string()).and_then(|mut child| finish(&mut child, ANSWER));
             if !started.is_ok_and(|s| s.success()) { return Err("Google Chrome could not be started".into()); }
         }
         let start = Instant::now();
@@ -547,7 +545,7 @@ impl Browser for Chrome {
         let mut args = vec![pid.to_string(), serde_json::json!(frame).to_string()];
         args.extend(tabs.iter().cloned());
         chrome_script(CHROME_OPEN, &args, Duration::from_secs(20))?.parse()
-            .map_err(|_| "Chrome did not return a window".into())
+            .map_err(|_| "the browser did not return a window".into())
     }
 
     fn close(&self, id: i64) -> Result<(), String> {

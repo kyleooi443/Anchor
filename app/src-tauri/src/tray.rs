@@ -1,5 +1,5 @@
 //! The menu bar / tray menu. Nothing here runs window work on the UI thread.
-use crate::{change, show, App};
+use crate::{change, look, show, App};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -31,20 +31,19 @@ pub fn start(handle: &AppHandle) -> tauri::Result<()> {
     // Windows can be opened or closed by hand, so the statuses are checked again now and then.
     let handle = handle.clone();
     std::thread::spawn(move || loop {
-        let app = handle.state::<App>();
-        // Skip while a group is opening or closing; that refreshes the menu itself.
-        let lines = app.core.try_lock().ok().map(|mut core| lines(&core.view(&app.platform, &app.chrome)));
-        if let Some(lines) = lines {
-            apply(&handle, lines);
-        }
+        let listing = look(&handle.state::<App>());
+        // While a group is opening or closing this is an old view; that job refreshes the menu itself.
+        if listing.working.is_none() { apply(&handle, lines(&listing.groups)); }
         std::thread::sleep(Duration::from_secs(15));
     });
     Ok(())
 }
 
+/// Reads the screen for the menu and the window.
 pub fn refresh(handle: &AppHandle) {
-    let app = handle.state::<App>();
-    let lines = lines(&app.core.lock().unwrap().view(&app.platform, &app.chrome));
+    let listing = look(&handle.state::<App>());
+    let lines = lines(&listing.groups);
+    let _ = handle.emit("changed", listing);
     apply(handle, lines);
 }
 
@@ -113,18 +112,17 @@ fn clicked(handle: &AppHandle, id: &str) {
             let (action, group, handle) = (action.to_string(), group.to_string(), handle.clone());
             tauri::async_runtime::spawn_blocking(move || {
                 let mut needs_attention = false;
-                let result = change(&handle, |core, app| {
+                let result = change(&handle, |core, app, job| {
                     // Retry repeats whatever failed.
-                    let failed = |core: &mut crate::commands::Core| core.view(&app.platform, &app.chrome).into_iter()
-                        .find(|g| g.group.id == group).and_then(|g| g.problem);
-                    let close = action == "close"
-                        || action == "retry" && failed(core).is_some_and(|p| p.action == "close");
+                    let failed = core.problem(&group).filter(|_| action == "retry");
+                    let item = failed.and_then(|p| p.item.clone());
+                    let close = action == "close" || failed.is_some_and(|p| p.action == "close");
                     let result = if close {
-                        core.close(&group, "ask", &app.platform, &app.chrome)
+                        core.close(&group, item.as_ref(), "ask", &app.platform, &app.chrome, job)
                     } else {
-                        core.open(&group, &app.platform, &app.chrome)
+                        core.open(&group, item.as_ref(), &app.platform, &app.chrome, job)
                     };
-                    needs_attention = failed(core).is_some();
+                    needs_attention = core.problem(&group).is_some();
                     result
                 });
                 if needs_attention || result.is_err() {

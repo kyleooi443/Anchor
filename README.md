@@ -6,7 +6,7 @@ I made it because designing, coding and online classes each need different apps,
 
 A group can hold:
 
-- Chrome windows with their tabs (Mac only for now)
+- browser windows with their tabs (Google Chrome, Mac only for now)
 - VS Code projects
 - Terminal and Finder folders
 - documents and most other apps
@@ -32,7 +32,7 @@ npm run tauri build -- --debug --bundles app
 open src-tauri/target/debug/bundle/macos/Anchor.app
 ```
 
-Anchor then asks for permission to move windows and use Chrome. If you rebuild it, remove Anchor from that permission list and add it again.
+Anchor then asks for permission to move windows and use your browser. If you rebuild it, remove Anchor from that permission list and add it again.
 
 **Windows (in progress)**
 
@@ -46,13 +46,13 @@ npm run tauri dev
 2. Click the anchor in the menu bar (the tray on Windows), then **Save Current Windows…**
 3. Untick what you don't need and give the group a name.
 
-Your groups are now in that menu, ready to open or close.
+Your groups are now in that menu, ready to open or close. **Edit Groups…** shows which apps are running, and opens or closes them one at a time.
 
 ## Good to know
 
 - Anchor reopens windows, not unsaved work. Save first.
 - It only sees the current desktop, and skips full-screen windows.
-- Tabs are saved for Chrome only.
+- Tabs are saved for Google Chrome only. Other browsers open as apps, without their tabs.
 - Anchor asks GitHub for a new version when it opens, and once a day after that. Nothing is installed until you choose to update.
 
 ## Contributing
