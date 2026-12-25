@@ -53,7 +53,8 @@ function describe(item) {
   const explorer = document.body.classList.contains("mac") ? "Finder" : "File Explorer";
   if (item.kind === "App") return [{ Code: "Visual Studio Code", Finder: explorer }[item.app] ?? item.app, ""];
   const name = { VsCode: "Visual Studio Code", FileManager: "Folder" }[item.kind] ?? item.kind;
-  return [name, item[pathKey(item)] || "No folder: just opens the app"];
+  // The home folder as macOS writes it.
+  return [name, item[pathKey(item)]?.replace(/^\/Users\/[^/]+/, "~") || "No folder: just opens the app"];
 }
 
 // Two lines, cut with an ellipsis; hovering shows the whole text.
@@ -198,7 +199,7 @@ function emptyState() {
   start.className = "primary";
   start.disabled = Boolean(listing.error || working);
   box.append(el("img", undefined, { src: "icon.png", alt: "" }), el("h1", "No Groups Yet"),
-    el("p", "Open the windows you use together, then save them as a group. Open or close them all from the menu bar."), start);
+    el("p", `Open the windows you use together, then save them as a group. Open or close them all here or from the ${document.body.classList.contains("mac") ? "menu bar" : "taskbar"}.`), start);
   return box;
 }
 
@@ -210,10 +211,10 @@ function groupDetail({ group, status, problem, windows, items: states }) {
   const header = el("div", undefined, { className: "header" });
   const title = el("div", undefined, { className: "grow" });
   title.append(el("h1", group.name, { title: group.name }), el("span", sentence(status), { className: "caption" }));
-  const main = status === "open" ? action("Close", () => close("ask")) : action("Open", () => open());
+  const main = status === "open" ? action("Close All", () => close("ask")) : action("Open All", () => open());
   main.className = "primary";
   header.append(title, action("Edit…", () => edit(group, windows)));
-  if (status === "partly open" || status === "unknown") header.append(action("Close", () => close("ask")));
+  if (status === "partly open" || status === "unknown") header.append(action("Close All", () => close("ask")));
   header.append(main);
 
   const items = el("ul", undefined, { className: "card" });
@@ -233,12 +234,12 @@ function groupDetail({ group, status, problem, windows, items: states }) {
   const box = el("div", undefined, { className: "notice" });
   box.append(...problem.messages.map((m) => el("p", m)));
   if (problem.extra_tabs.length) {
-    box.append(el("p", "These tabs were added since the group was saved:"),
+    box.append(el("strong", problem.extra_tabs.length === 1 ? "Save this new tab before closing?" : `Save these ${problem.extra_tabs.length} new tabs before closing?`),
       ...problem.extra_tabs.slice(0, 5).map((tab) => el("p", tab, { className: "caption clip", title: tab })),
       ...(problem.extra_tabs.length > 5 ? [el("p", `and ${problem.extra_tabs.length - 5} more`, { className: "caption" })] : []),
-      action("Update Group and Close", () => close("update", about)),
-      action("Keep Window Open", () => close("keep", about)),
-      action("Close Without Saving", () => close("close", about)));
+      action("Save and Close", () => close("update", about), { className: "primary" }),
+      action("Don’t Save", () => close("close", about)),
+      action("Keep Browser Open", () => close("keep", about)));
   } else {
     box.append(action("Try Again", () => problem.action === "close" ? close("ask", about) : open(about)));
   }
@@ -293,7 +294,7 @@ function itemRow(row) {
       entry.append(el("span", tab, { className: "grow clip caption", title: tab, style: "margin: 0" }), remove);
       tabs.append(entry);
     });
-    box.append(el("summary", "Tabs"), tabs, tabForm(row));
+    box.append(el("summary", "Show tabs"), tabs, tabForm(row));
     li.append(box);
   }
   return li;
@@ -335,13 +336,15 @@ function addTab(row) {
 
 function drawItems() {
   $("items").replaceChildren(...editing.rows.map(itemRow));
+  $("none").hidden = editing.rows.length > 0;
 }
 
 const plain = (saved) => ({ saved, ticked: true });
 
 // A new group starts with the windows no other group uses; an update with the group's own.
 async function snapshotRows(id) {
-  const { rows, chrome_error } = await run("snapshot");
+  $("looking").hidden = false;
+  const { rows, chrome_error } = await run("snapshot").finally(() => { $("looking").hidden = true; });
   const own = rows.some((row) => row.used_by.includes(id));
   for (const row of rows) row.ticked = own ? row.used_by.includes(id) : !row.used_by.length;
   if (chrome_error) $("error").textContent = `The browser's tabs could not be read: ${chrome_error}.`;

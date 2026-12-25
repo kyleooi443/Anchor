@@ -555,7 +555,7 @@ impl Browser for Chrome {
         let start = Instant::now();
         while self.windows()?.iter().any(|w| w.id == id) {
             if start.elapsed() > Duration::from_secs(10) {
-                return Err("still open; a page may be asking whether to leave".into());
+                return Err("still open. A page may be asking whether to leave.".into());
             }
             std::thread::sleep(Duration::from_millis(300));
         }

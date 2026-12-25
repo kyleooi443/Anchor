@@ -196,10 +196,10 @@ impl Core {
             || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')));
         group.name = group.name.trim().into();
         if group.name.chars().all(|c| joiner(c) || c.is_whitespace()) {
-            return Err("give the group a name".into());
+            return Err("Give the group a name.".into());
         }
         if group.items.is_empty() {
-            return Err("tick at least one item".into());
+            return Err("Tick at least one window.".into());
         }
         if group.id.is_empty() {
             let mut n = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());

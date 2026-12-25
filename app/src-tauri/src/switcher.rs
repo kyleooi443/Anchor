@@ -291,7 +291,7 @@ fn open_item(saved: &Saved, group: &str, s: &mut Session, p: &dyn Platform, b: &
         }
         // Already running with several windows; none of them is clearly ours.
         Match::Ambiguous if matches!(item, Item::App { .. }) => return Ok(Opened::Done(None)),
-        Match::Ambiguous => return Err("several windows match; left as they are".into()),
+        Match::Ambiguous => return Err("several windows match, so Anchor left them as they are".into()),
         Match::Missing => match item {
             Item::Chrome { tabs } => {
                 // Chrome places its own window.
@@ -328,12 +328,12 @@ fn finish(saved: &Saved, group: &str, waiting: &Waiting, s: &mut Session, p: &dy
         if let Some(id) = p.find_opened(&saved.item, &waiting.before, waited > SETTLE)? { break Handle::App(id); }
         if job.cancelled() { return Ok(()); }
         if waited >= OPEN_TIMEOUT {
-            return Err("no window of its own appeared; if it opened in a window you already had, that one stays yours".into());
+            return Err("no new window opened. If it’s already open, you’re all set.".into());
         }
         job.pause(Duration::from_millis(300));
     };
     if s.taken(handle, &saved.item) {
-        return Err("it opened in a window that belongs to something else".into());
+        return Err("opened in a window that belongs to another item".into());
     }
     use_window(saved, group, handle, s, p)
 }
@@ -423,7 +423,7 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
                 continue;
             }
             Match::Ambiguous if asked != Asked::OtherGroup => {
-                fail("several windows match; not closed".into());
+                fail("several windows match, so Anchor closed none of them".into());
                 continue;
             }
             _ => continue,
@@ -499,7 +499,7 @@ fn close_window(id: WindowId, p: &dyn Platform, job: &Job) -> Result<bool, Strin
     let start = Instant::now();
     while p.is_open(id) {
         if job.cancelled() { return Ok(false); }
-        if start.elapsed() >= CLOSE_TIMEOUT { return Err("still open; it may be asking you to save".into()); }
+        if start.elapsed() >= CLOSE_TIMEOUT { return Err("still open. It may be asking you to save.".into()); }
         job.pause(Duration::from_millis(200));
     }
     Ok(true)
@@ -1002,7 +1002,7 @@ mod tests {
         let (f, mut s) = (Fake::default(), Session::default());
         // Opening Chrome as an app shows nothing in this fake.
         let failures = open(&group("g", vec![app("Google Chrome"), app("Notes")]), &mut s, &f);
-        assert!(failures.len() == 1 && failures[0].reason.contains("no window"));
+        assert!(failures.len() == 1 && failures[0].reason.contains("no new window"));
         assert!(f.has("Notes"));
     }
 

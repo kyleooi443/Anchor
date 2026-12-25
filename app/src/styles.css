@@ -55,7 +55,8 @@ input:not([type]) { font: inherit; color: inherit; background: var(--window); bo
 
 .group { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; margin-bottom: 2px; }
 .group[aria-current="true"] { background: var(--selected); }
-.state { margin: 0; min-width: 76px; }
+.state { margin: 0; width: 112px; }
+.state + button { min-width: 64px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--secondary); flex: none; }
 .dot.open { background: var(--open); border-color: var(--open); }
 .dot.partly { background: linear-gradient(90deg, var(--open) 50%, transparent 50%); border-color: var(--open); }
@@ -73,7 +74,19 @@ input:not([type]) { font: inherit; color: inherit; background: var(--window); bo
 .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: var(--warning); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0 0 16px; overflow-wrap: anywhere; }
 .notice:empty { display: none; }
 :is(#new-version .notice, #working) { background: var(--card); } /* news, not a warning */
+/* Over the page, so nothing moves under the pointer. */
+:is(#working, #looking) { position: fixed; z-index: 1; bottom: 16px; left: calc(216px + 24px); right: 24px; margin: 0; flex-wrap: nowrap; background: var(--window); box-shadow: 0 6px 24px #0000002e; }
+main:has(#working:not([hidden])) { padding-bottom: 88px; }
+main:has(#editor:not([hidden])) :is(#working, #looking) { bottom: 72px; }
+.spinner { width: 14px; height: 14px; flex: none; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: turn 0.9s linear infinite; }
+#looking { animation: appear 0.2s 0.4s backwards; } /* most looks are over before this */
+@keyframes appear { from { opacity: 0; } }
+@keyframes turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 6s; } }
 .notice p { margin: 0; flex-basis: 100%; }
+#new { display: flex; align-items: center; gap: 4px; font-weight: 500; }
+#new svg { width: 22px; height: 22px; }
+.notice strong { flex-basis: 100%; }
 .empty { min-height: 60vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px; color: var(--secondary); }
 .empty h1 { color: var(--text); }
 .empty p { max-width: 340px; margin: 0 0 8px; }
@@ -85,3 +98,4 @@ dialog h1 { font-size: 15px; }
 dialog form { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 footer { position: sticky; bottom: -24px; display: flex; justify-content: flex-end; gap: 8px; margin: 16px -24px -24px; padding: 12px 24px; background: var(--window); border-top: 1px solid var(--line); }
 @media (prefers-contrast: more) { :root { --line: currentColor; --secondary: var(--text); } }
+#none { margin: 0; padding: 6px 12px; }
