@@ -29,6 +29,8 @@ pub struct Seen {
     pub stuck: Vec<String>,
     /// Apps that run, with or without a window here. Empty where only windows can tell.
     pub running: Vec<String>,
+    /// Apps that run and may have no window, such as those in the Windows tray. Anchor can show them, not quit them.
+    pub background: Vec<String>,
 }
 
 pub trait Platform {
@@ -42,8 +44,10 @@ pub trait Platform {
         Ok(crate::matching::find_opened(item, &self.windows_for(&[item])?.windows, before, settled))
     }
     fn place(&self, id: WindowId, frame: Rect) -> Result<(), String>;
-    /// Polite close. Err if the window is still open after 10 s.
+    /// Asks politely and does not wait: the app may ask the user to save first.
     fn close(&self, id: WindowId) -> Result<(), String>;
+    /// Also true if its app does not answer: that is no proof that it closed.
+    fn is_open(&self, id: WindowId) -> bool;
     /// True if the app was asked to quit.
     fn quit_if_no_windows(&self, app: &str) -> bool;
 }

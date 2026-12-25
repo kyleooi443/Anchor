@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 20 });
 const CHROME_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 20 });
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 10 });
 /// Their tabs are not saved, so closing one of their windows would lose them.
 const BROWSERS: [&str; 13] = ["Google Chrome", "Safari", "Firefox", "firefox", "Microsoft Edge", "msedge", "Arc",
     "Brave Browser", "brave", "Opera", "opera", "Vivaldi", "vivaldi"];
@@ -136,7 +137,13 @@ pub enum Status { Open, Partly, Closed, Unknown }
 /// One item, whoever opened its window.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Running { Yes, No, Unknown }
+pub enum Running {
+    Yes,
+    No,
+    /// It runs without a window, and Anchor cannot quit it.
+    Background,
+    Unknown,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Asked {
@@ -147,12 +154,12 @@ enum Asked {
     OtherGroup,
 }
 
-pub struct Screen { apps: Vec<Window>, chrome: Result<Vec<ChromeWindow>, String>, stuck: Vec<String>, running: Vec<String> }
+pub struct Screen { apps: Vec<Window>, chrome: Result<Vec<ChromeWindow>, String>, stuck: Vec<String>, running: Vec<String>, background: Vec<String> }
 
 impl Screen {
     pub fn read(p: &dyn Platform, b: &dyn Browser) -> Result<Screen, String> {
         let seen = p.windows()?;
-        Ok(Screen { apps: seen.windows, chrome: b.windows(), stuck: seen.stuck, running: seen.running })
+        Ok(Screen { apps: seen.windows, chrome: b.windows(), stuck: seen.stuck, running: seen.running, background: seen.background })
     }
 
     pub fn browser_error(&self) -> Option<&String> { self.chrome.as_ref().err() }
@@ -164,7 +171,7 @@ impl Screen {
         }
         let seen = p.windows_for(items)?;
         let chrome = if items.iter().any(|i| matches!(i, Item::Chrome { .. })) { b.windows() } else { Ok(vec![]) };
-        Ok(Screen { apps: seen.windows, chrome, stuck: seen.stuck, running: seen.running })
+        Ok(Screen { apps: seen.windows, chrome, stuck: seen.stuck, running: seen.running, background: seen.background })
     }
 
     /// Why this item's windows cannot be seen right now.
@@ -218,7 +225,7 @@ fn resolve(item: &Item, group: &str, s: &Session, screen: &Screen) -> Match<Foun
 
 /// The Chrome window a saved item currently uses.
 pub fn chrome_window(item: &Item, group: &str, s: &Session, windows: &[ChromeWindow]) -> Option<i64> {
-    let screen = Screen { apps: vec![], chrome: Ok(windows.to_vec()), stuck: vec![], running: vec![] };
+    let screen = Screen { apps: vec![], chrome: Ok(windows.to_vec()), stuck: vec![], running: vec![], background: vec![] };
     match resolve(item, group, s, &screen) {
         Match::One(Found { handle: Handle::Chrome(id), .. }) => Some(id),
         _ => None,
@@ -459,13 +466,17 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
         if job.cancelled() { return CloseOutcome::Failed(failures); }
         job.say(&format!("Closing {}…", label(&g.items[index].item)));
         let result = match handle {
-            Handle::App(id) => p.close(id),
-            Handle::Chrome(id) => b.close(id),
+            Handle::App(id) => close_window(id, p, job),
+            Handle::Chrome(id) => b.close(id).map(|_| true),
         };
-        if let Err(reason) = result {
-            // Cancelled or stuck: stop here, so the user can look before anything else closes.
-            failures.push(Failure { item: index, reason });
-            break;
+        match result {
+            Ok(true) => {}
+            Ok(false) => return CloseOutcome::Failed(failures),
+            Err(reason) => {
+                // Refused or stuck: stop here, so the user can look before anything else closes.
+                failures.push(Failure { item: index, reason });
+                break;
+            }
         }
         // Chrome is never asked to quit: its extension has to stay reachable.
         apps.extend(screen.apps.iter().filter(|w| Handle::App(w.id) == handle).map(|w| w.app.clone()));
@@ -480,6 +491,18 @@ fn close(g: &Group, s: &mut Session, p: &dyn Platform, b: &dyn Browser, d: Close
     } else {
         CloseOutcome::Failed(failures)
     }
+}
+
+/// Err if the window is still open after a while, false if the user cancelled the wait.
+fn close_window(id: WindowId, p: &dyn Platform, job: &Job) -> Result<bool, String> {
+    p.close(id)?;
+    let start = Instant::now();
+    while p.is_open(id) {
+        if job.cancelled() { return Ok(false); }
+        if start.elapsed() >= CLOSE_TIMEOUT { return Err("still open; it may be asking you to save".into()); }
+        job.pause(Duration::from_millis(200));
+    }
+    Ok(true)
 }
 
 /// The status of each group and of each of its items.
@@ -500,6 +523,7 @@ pub fn statuses(groups: &[Group], s: &mut Session, screen: &Result<Screen, Strin
         let items = g.items.iter().map(|Saved { item, .. }| {
             if screen.unknown(item).is_some() { Running::Unknown }
             else if screen.running(item) || !matches!(resolve(item, &g.id, s, screen), Match::Missing) { Running::Yes }
+            else if matches!(item, Item::App { app } if screen.background.iter().any(|b| b.eq_ignore_ascii_case(app))) { Running::Background }
             else { Running::No }
         }).collect();
         (status, items)
@@ -524,8 +548,11 @@ mod tests {
         browser_down: Cell<bool>,
         stuck: RefCell<Vec<String>>,
         running: RefCell<Vec<String>>,
+        background: RefCell<Vec<String>>,
         /// Its windows are on another desktop.
         hidden: Cell<bool>,
+        /// Runs once a window was asked to close.
+        asked: RefCell<Option<Box<dyn Fn()>>>,
         refuses: RefCell<Option<String>>,
         /// What was opened and waited for, in order.
         log: RefCell<Vec<String>>,
@@ -548,7 +575,7 @@ mod tests {
 
     impl Platform for Fake {
         fn windows(&self) -> Result<Seen, String> {
-            Ok(Seen { windows: self.windows.borrow().clone(), stuck: self.stuck.borrow().clone(), running: self.running.borrow().clone() })
+            Ok(Seen { windows: self.windows.borrow().clone(), stuck: self.stuck.borrow().clone(), running: self.running.borrow().clone(), background: self.background.borrow().clone() })
         }
         // Sees no more than it has to, as on the Mac.
         fn windows_for(&self, items: &[&Item]) -> Result<Seen, String> {
@@ -580,12 +607,11 @@ mod tests {
         fn place(&self, _: WindowId, _: Rect) -> Result<(), String> { Ok(()) }
         fn close(&self, id: WindowId) -> Result<(), String> {
             let refused = self.refuses.borrow().clone();
-            if self.windows.borrow().iter().any(|w| w.id == id && Some(&w.app) == refused.as_ref()) {
-                return Err("still open".into());
-            }
-            self.windows.borrow_mut().retain(|w| w.id != id);
+            self.windows.borrow_mut().retain(|w| w.id != id || Some(&w.app) == refused.as_ref());
+            if let Some(asked) = &*self.asked.borrow() { asked(); }
             Ok(())
         }
+        fn is_open(&self, id: WindowId) -> bool { self.windows.borrow().iter().any(|w| w.id == id) }
         fn quit_if_no_windows(&self, app: &str) -> bool { self.quit.borrow_mut().push(app.into()); !self.hidden.get() }
     }
 
@@ -1049,5 +1075,32 @@ mod tests {
             let _ = std::fs::remove_file(&file);
             let _ = std::fs::remove_file(file.with_extension("open.json"));
         }
+    }
+
+    #[test]
+    fn cancel_does_not_wait_for_an_app_that_asks_to_save() {
+        let (f, mut s, turn) = (Fake::default(), Session::default(), std::rc::Rc::new(Turn::default()));
+        f.add("Maps", "", None);
+        *f.refuses.borrow_mut() = Some("Maps".into());
+        let g = group("g", vec![app("Maps")]);
+        let running = turn.begin(Job::default()).ok().unwrap();
+        // Out of time without Cancel: the user hears why.
+        assert!(matches!(close_group(&g, true, &mut s, &f, &f, CloseDecision::Ask, &running.job),
+            CloseOutcome::Failed(why) if why.len() == 1));
+        let button = turn.clone();
+        *f.asked.borrow_mut() = Some(Box::new(move || button.cancel()));
+        assert_eq!(close_group(&g, true, &mut s, &f, &f, CloseDecision::Ask, &running.job), CloseOutcome::Failed(vec![]));
+        assert!(f.has("Maps"));
+    }
+
+    #[test]
+    fn an_app_in_the_tray_runs_but_can_only_be_opened() {
+        let (f, mut s) = (Fake::default(), Session::default());
+        *f.background.borrow_mut() = vec!["slack".into()];
+        let groups = [group("g", vec![app("Slack"), app("Notes")])];
+        let items = |f: &Fake, s: &mut Session| statuses(&groups, s, &Screen::read(f, f)).remove(0).1;
+        assert_eq!(items(&f, &mut s), [Running::Background, Running::No]);
+        f.add("Slack", "", None);
+        assert_eq!(items(&f, &mut s), [Running::Yes, Running::No]);
     }
 }

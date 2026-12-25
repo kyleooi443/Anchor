@@ -325,6 +325,11 @@ impl Mac {
         if !has_permission(false) {
             return Err("allow this app under Privacy & Security > Device Control and Data Access".into());
         }
+        // For every question to every app: one that freezes halfway would take 6 s for each of them.
+        unsafe {
+            let all = CFType::wrap_under_create_rule(AXUIElementCreateSystemWide() as _);
+            AXUIElementSetMessagingTimeout(all.as_CFTypeRef() as AXUIElementRef, 2.0);
+        }
         let mut out = Vec::new();
         let mut stuck = Vec::new();
         let regular = regular_apps();
@@ -353,7 +358,7 @@ impl Mac {
                 self.add_folders(&mut out[first..]);
             }
         }
-        Ok(Seen { windows: out, stuck, running })
+        Ok(Seen { windows: out, stuck, running, ..Seen::default() })
     }
 }
 
@@ -388,21 +393,17 @@ impl Platform for Mac {
     }
 
     fn close(&self, id: WindowId) -> Result<(), String> {
-        let (pid, window) = self.element(id)?;
+        let (_, window) = self.element(id)?;
         let button = attribute(&window, "AXCloseButton").ok_or("window has no close button")?;
         unsafe {
             AXUIElementPerformAction(button.as_CFTypeRef() as AXUIElementRef,
                 CFString::new("AXPress").as_concrete_TypeRef());
         }
-        let start = Instant::now();
-        // No answer is not proof that it closed.
-        while app_windows(pid).is_none_or(|open| open.contains(&window)) {
-            if start.elapsed() > Duration::from_secs(10) {
-                return Err("still open; it may be asking you to save".into());
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
         Ok(())
+    }
+
+    fn is_open(&self, id: WindowId) -> bool {
+        self.element(id).is_ok_and(|(pid, window)| app_windows(pid).is_none_or(|open| open.contains(&window)))
     }
 
     fn quit_if_no_windows(&self, app: &str) -> bool {

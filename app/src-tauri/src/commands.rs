@@ -352,6 +352,7 @@ mod tests {
         fn open(&self, _: &Item) -> Result<(), String> { Err("nope".into()) }
         fn place(&self, _: WindowId, _: Rect) -> Result<(), String> { Ok(()) }
         fn close(&self, _: WindowId) -> Result<(), String> { Ok(()) }
+        fn is_open(&self, _: WindowId) -> bool { false }
         fn quit_if_no_windows(&self, _: &str) -> bool { false }
     }
     impl Browser for Fake {

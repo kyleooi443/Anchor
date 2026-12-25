@@ -11,6 +11,7 @@ let listing = { groups: [], setup: [], error: null };
 let shown = ""; // the listing on screen, as text
 let selected = null; // id of the group on the right
 let working = ""; // what is being opened or closed now
+let heard = 0; // times that changed
 let editing = null; // { id, name, rows: [{ saved, ticked, window, title, used_by, expanded, draft, problem }] }
 
 // Tab addresses and titles come from web pages: textContent only.
@@ -82,28 +83,35 @@ async function act(command, args) {
   if (working) return;
   $("error").textContent = "";
   setWorking(command === "open_group" ? "Opening…" : "Closing…");
+  const start = heard;
   try {
     await invoke(command, args);
   } catch (error) {
     $("error").textContent = String(error);
   }
-  setWorking("");
+  if (heard === start) setWorking(""); // it was refused; a job says itself when it ends
   refresh(); // another job, started from the menu bar, may still run
 }
 
 function setWorking(step) {
   const changed = Boolean(working) !== Boolean(step);
   working = step ?? "";
+  heard++;
   $("working").hidden = !working;
   $("working-step").textContent = working;
   $("cancel-work").disabled = working === "Stopping…";
   if (changed) draw();
 }
 
-const refresh = once(async () => show(await invoke("list_groups")));
+const refresh = once(async () => {
+  const start = heard;
+  const next = await invoke("list_groups");
+  // An answer older than the last news would take Cancel away, or show a job that is over.
+  if (heard === start) setWorking(next.working);
+  show(next);
+});
 
 function show(next) {
-  setWorking(next.working);
   const text = JSON.stringify({ ...next, working: null });
   if (text === shown) return; // redrawing would lose the keyboard focus
   shown = text;
@@ -201,7 +209,7 @@ function groupDetail({ group, status, problem, windows, items: states }) {
     const li = el("li", undefined, { className: "row" });
     const [name, detail] = describe(item);
     const runs = states[index] === "yes";
-    const state = { yes: "Running", no: "Not running" }[states[index]] ?? "Not known";
+    const state = { yes: "Running", no: "Not running", background: "Running, no window" }[states[index]] ?? "Not known";
     li.append(icon(item), words(name, detail),
       el("span", undefined, { className: `dot ${runs ? "open" : ""}` }), el("span", state, { className: "caption state" }),
       action(runs ? "Close" : "Open", () => runs ? close("ask", item) : open(item), { ariaLabel: `${runs ? "Close" : "Open"} ${name}` }));

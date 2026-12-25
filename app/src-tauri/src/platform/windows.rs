@@ -4,6 +4,15 @@ use crate::matching::find_opened;
 use crate::model::Item;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::Duration;
+
+/// Runs `work` on a thread of its own. None if it is not done in time.
+/// shortcut: a call that never returns keeps its thread; count them if Explorer stays frozen for hours.
+fn within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (send, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(work()));
+    done.recv_timeout(limit).ok()
+}
 
 #[derive(Debug, PartialEq)]
 enum Launch { Run(String, Vec<String>), Shell(&'static str, String) }
@@ -104,13 +113,13 @@ mod win32 {
     use crate::platform::{Platform, Seen};
     use crate::Pick;
     use std::path::{Path, PathBuf};
-    use std::time::{Duration, Instant};
     use tauri::Manager;
     use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED};
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, IVirtualDesktopManager, SHCreateItemFromParsingName,
@@ -337,32 +346,62 @@ mod win32 {
         }
     }
 
+    /// The apps that run, with or without a window.
+    fn processes() -> Vec<String> {
+        let mut out = Vec::new();
+        unsafe {
+            let Ok(list) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+            let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+            let mut more = Process32FirstW(list, &mut entry);
+            while more.is_ok() {
+                let length = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+                out.push(app_name(&String::from_utf16_lossy(&entry.szExeFile[..length])));
+                more = Process32NextW(list, &mut entry);
+            }
+            let _ = CloseHandle(list);
+        }
+        out.retain(|app| app != "Finder"); // it is also the desktop, which always runs
+        out
+    }
+
+    /// The exe paths of known apps that are still there: some move when they update.
+    fn installed() -> HashMap<String, String> {
+        let mut known = known();
+        known.retain(|_, exe| Path::new(exe).is_file());
+        known
+    }
+
+    fn read() -> Result<Seen, String> {
+        let mut handles: Vec<HWND> = Vec::new();
+        unsafe { EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize)) }
+            .map_err(|e| e.to_string())?;
+        let seen = known();
+        let mut new = HashMap::new();
+        let mut out = Vec::new();
+        for handle in handles {
+            let Some((app, exe, title)) = describe(handle) else { continue };
+            if app_name(&exe) != "ApplicationFrameHost" && seen.get(&app) != Some(&exe) {
+                new.insert(app.clone(), exe);
+            }
+            let tabs = tab_count(&app, handle);
+            out.push(Window { id: WindowId(handle.0 as usize as u64), app, title,
+                document: None, frame: frame(handle), tabs });
+        }
+        if !new.is_empty() {
+            // Losing this only costs reopening an app by name.
+            let _ = remember(new);
+        }
+        Ok(Seen { windows: out, background: processes(), ..Seen::default() })
+    }
+
     impl Platform for Win {
+        /// Explorer is asked which desktop a window is on, and it can freeze.
         fn windows(&self) -> Result<Seen, String> {
-            let mut handles: Vec<HWND> = Vec::new();
-            unsafe { EnumWindows(Some(collect), LPARAM(&mut handles as *mut _ as isize)) }
-                .map_err(|e| e.to_string())?;
-            let seen = known();
-            let mut new = HashMap::new();
-            let mut out = Vec::new();
-            for handle in handles {
-                let Some((app, exe, title)) = describe(handle) else { continue };
-                if app_name(&exe) != "ApplicationFrameHost" && seen.get(&app) != Some(&exe) {
-                    new.insert(app.clone(), exe);
-                }
-                let tabs = tab_count(&app, handle);
-                out.push(Window { id: WindowId(handle.0 as usize as u64), app, title,
-                    document: None, frame: frame(handle), tabs });
-            }
-            if !new.is_empty() {
-                // Losing this only costs reopening an app by name.
-                let _ = remember(new);
-            }
-            Ok(Seen { windows: out, ..Seen::default() })
+            within(Duration::from_secs(10), read).unwrap_or_else(|| Err("Windows did not answer in time".into()))
         }
 
         fn open(&self, item: &Item) -> Result<(), String> {
-            let seen = known();
+            let seen = installed();
             let launch = command(item, vscode_exe(&seen).as_deref(), &seen)?;
             on_shell_thread(Some(Duration::from_secs(20)), move || match launch {
                 Launch::Run(program, args) => std::process::Command::new(&program).args(&args)
@@ -386,7 +425,7 @@ mod win32 {
 
         fn place(&self, id: WindowId, to: Rect) -> Result<(), String> {
             let window = hwnd(id);
-            if !on_current_desktop(window) {
+            if !within(Duration::from_secs(5), move || on_current_desktop(hwnd(id))).unwrap_or(true) {
                 return Err("its window is on another desktop; not moved".into());
             }
             unsafe {
@@ -402,16 +441,12 @@ mod win32 {
             let window = hwnd(id);
             if unsafe { IsHungAppWindow(window) }.as_bool() { return Err("the app is not responding".into()); }
             unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)) }
-                .map_err(|e| format!("could not close the window: {e}"))?;
-            let start = Instant::now();
-            // Hidden counts as closed: some apps go to the tray.
-            while unsafe { IsWindow(Some(window)).as_bool() && IsWindowVisible(window).as_bool() } {
-                if start.elapsed() > Duration::from_secs(10) {
-                    return Err("still open; it may be asking you to save".into());
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
-            Ok(())
+                .map_err(|e| format!("could not close the window: {e}"))
+        }
+
+        /// Hidden counts as closed: some apps go to the tray.
+        fn is_open(&self, id: WindowId) -> bool {
+            unsafe { IsWindow(Some(hwnd(id))).as_bool() && IsWindowVisible(hwnd(id)).as_bool() }
         }
 
         // Windows apps exit with their last window. Those that stay in the tray are left
@@ -433,6 +468,13 @@ mod tests {
         Window { id: WindowId(id), app: app.into(), title: title.into(), document: None, frame: Rect::default(), tabs: 1 }
     }
     fn before(ids: &[u64]) -> HashSet<WindowId> { ids.iter().map(|i| WindowId(*i)).collect() }
+
+    #[test]
+    fn a_call_that_never_returns_is_given_up() {
+        let limit = std::time::Duration::from_millis(50);
+        assert_eq!(within(limit, || 7), Some(7));
+        assert_eq!(within(limit, || loop { std::thread::park(); }), None::<u8>);
+    }
 
     #[test]
     fn exe_names_become_the_names_matching_expects() {
@@ -523,5 +565,42 @@ mod tests {
         assert_eq!((image.info().width, image.info().height), (2, 1));
         assert_eq!(pixels, [3, 2, 1, 255, 6, 5, 4, 0]);
         assert_eq!(encode(vec![1, 2, 3, 0], 1, 1), None);
+    }
+
+    /// Real windows, so only on Windows: opened and closed over and over, with a frozen one in the way.
+    #[cfg(windows)]
+    #[test]
+    fn real_windows_open_and_close_while_another_is_frozen() {
+        use crate::platform::Platform;
+        use ::windows::core::w;
+        use ::windows::Win32::UI::WindowsAndMessaging::*;
+        let (send, frozen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let window = unsafe {
+                CreateWindowExW(Default::default(), w!("STATIC"), w!("Frozen"), WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 300, 200, None, None, None, None)
+            }.unwrap();
+            send.send(WindowId(window.0 as usize as u64)).unwrap();
+            loop { std::thread::park(); } // never handles a message
+        });
+        let frozen = frozen.recv().unwrap();
+        let (win, item) = (Win, Item::App { app: "notepad".into() });
+        for round in 0..5 {
+            let start = std::time::Instant::now();
+            win.place(frozen, Rect { x: 10, y: 10, w: 400, h: 300 }).unwrap();
+            assert!(start.elapsed() < Duration::from_secs(5), "round {round}: waited for the frozen window");
+            let before = win.windows().unwrap().windows.iter().map(|w| w.id).collect();
+            win.open(&item).unwrap();
+            let id = loop {
+                if let Some(id) = win.find_opened(&item, &before, false).unwrap() { break id; }
+                assert!(start.elapsed() < Duration::from_secs(30), "round {round}: no window");
+                std::thread::sleep(Duration::from_millis(100));
+            };
+            assert!(win.windows().unwrap().background.iter().any(|app| app.eq_ignore_ascii_case("notepad")));
+            win.close(id).unwrap();
+            while win.is_open(id) {
+                assert!(start.elapsed() < Duration::from_secs(30), "round {round}: did not close");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
     }
 }
