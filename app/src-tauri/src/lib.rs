@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter, Manager};
 #[cfg(target_os = "macos")]
 use platform::mac::{app_icon, bundle_name, pick, Chrome, Mac as Native};
 #[cfg(target_os = "windows")]
-use platform::windows::{app_icon, picked_app, Win as Native};
+use platform::windows::{app_icon, choose as pick, picked_app, Win as Native};
 
 /// The extension connection, or why it could not be started.
 #[cfg(target_os = "windows")]
@@ -192,28 +192,6 @@ async fn close_group(handle: AppHandle, id: String, decision: String) -> Result<
 }
 
 enum Pick { File, Folder, App }
-
-/// The system's own folder, file or app picker. None if cancelled.
-#[cfg(target_os = "windows")]
-fn pick(_: &AppHandle, what: Pick) -> Result<Option<String>, String> {
-    let mut command = {
-        use std::os::windows::process::CommandExt;
-        let (dialog, property, options) = match what {
-            Pick::File => ("OpenFileDialog", "FileName", ""),
-            Pick::Folder => ("FolderBrowserDialog", "SelectedPath", ""),
-            Pick::App => ("OpenFileDialog", "FileName", "$d.Filter = 'Apps|*.exe'; $d.InitialDirectory = $env:ProgramFiles;"),
-        };
-        let script = format!("Add-Type -AssemblyName System.Windows.Forms; \
-            [Console]::OutputEncoding = [Text.Encoding]::UTF8; $d = New-Object System.Windows.Forms.{dialog}; {options} \
-            if ($d.ShowDialog() -eq 'OK') {{ $d.{property} }}");
-        let mut command = std::process::Command::new("powershell");
-        command.args(["-NoProfile", "-STA", "-Command", &script]).creation_flags(0x0800_0000); // no console window
-        command
-    };
-    let out = command.output().map_err(|e| e.to_string())?;
-    let path = String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string();
-    Ok((out.status.success() && !path.is_empty()).then_some(path))
-}
 
 #[tauri::command]
 async fn pick_folder(handle: AppHandle) -> Result<Option<String>, String> {

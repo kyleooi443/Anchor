@@ -93,6 +93,8 @@ fn encode(mut pixels: Vec<u8>, width: u32, height: u32) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
+pub(crate) use win32::choose;
+#[cfg(windows)]
 pub use win32::{app_icon, picked_app, Win};
 
 #[cfg(windows)]
@@ -100,15 +102,19 @@ mod win32 {
     use super::*;
     use crate::model::Rect;
     use crate::platform::{Platform, SETTLE};
+    use crate::Pick;
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
+    use tauri::Manager;
     use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, HWND, LPARAM, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::*;
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
-    use windows::Win32::UI::Shell::{IVirtualDesktopManager, SHDefExtractIconW, ShellExecuteW, VirtualDesktopManager};
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, IVirtualDesktopManager, SHCreateItemFromParsingName,
+        SHDefExtractIconW, ShellExecuteW, VirtualDesktopManager, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     #[derive(Default)]
@@ -224,6 +230,42 @@ mod win32 {
         seen.insert(app.clone(), exe.into());
         remember(&seen)?;
         Ok(app)
+    }
+
+    /// The system's own folder, file or app picker. None if cancelled.
+    pub(crate) fn choose(handle: &tauri::AppHandle, what: Pick) -> Result<Option<String>, String> {
+        // Without an owner the dialog can open behind Anchor, which then seems to load forever.
+        let owner = handle.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| HWND(h.0));
+        show_dialog(owner, what).map_err(|e| format!("the file window could not be shown: {e}"))
+    }
+
+    fn show_dialog(owner: Option<HWND>, what: Pick) -> windows::core::Result<Option<String>> {
+        unsafe {
+            // Already initialised on this thread is fine.
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL)?;
+            let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
+            match what {
+                Pick::File => {}
+                Pick::Folder => options |= FOS_PICKFOLDERS,
+                Pick::App => {
+                    dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Apps"), pszSpec: w!("*.exe") }])?;
+                    // Only where the dialog starts, so a failure does not matter.
+                    if let Some(folder) = std::env::var_os("ProgramFiles")
+                        && let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(folder.as_os_str()), None) {
+                        let _ = dialog.SetFolder(&folder);
+                    }
+                }
+            }
+            dialog.SetOptions(options)?;
+            if let Err(e) = dialog.Show(owner) {
+                return if e.code() == ERROR_CANCELLED.to_hresult() { Ok(None) } else { Err(e) };
+            }
+            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = String::from_utf16_lossy(name.as_wide());
+            CoTaskMemFree(Some(name.0 as *const _));
+            Ok(Some(path))
+        }
     }
 
     fn vscode_exe(known: &HashMap<String, String>) -> Option<String> {
