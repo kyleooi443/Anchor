@@ -182,6 +182,10 @@ mod win32 {
                 || GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0 {
                 return None;
             }
+            let mut pid = 0;
+            GetWindowThreadProcessId(window, Some(&mut pid));
+            // Before the title: Windows asks Anchor's own window for it, and waits while that is busy.
+            if pid == std::process::id() { return None; }
             let mut buffer = [0u16; 512];
             let length = GetWindowTextW(window, &mut buffer) as usize;
             if length == 0 { return None; }
@@ -190,9 +194,6 @@ mod win32 {
             let mut cloaked = 0u32;
             let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4);
             if cloaked != 0 && on_current_desktop(window) { return None; }
-            let mut pid = 0;
-            GetWindowThreadProcessId(window, Some(&mut pid));
-            if pid == std::process::id() { return None; }
             let exe = exe_path(pid)?;
             let mut app = app_name(&exe);
             if app == "Finder" {

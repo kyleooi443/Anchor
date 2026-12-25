@@ -60,10 +60,10 @@
 
     <dialog id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
       <h1 id="confirm-title"></h1>
-      <p id="confirm-text">Its open windows stay open. You can’t undo this.</p>
+      <p id="confirm-text"></p>
       <form method="dialog">
-        <button autofocus>Cancel</button>
-        <button value="delete">Delete</button>
+        <button id="confirm-no" autofocus></button>
+        <button id="confirm-yes" value="yes"></button>
       </form>
     </dialog>
   </body>

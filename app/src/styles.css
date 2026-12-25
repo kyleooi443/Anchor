@@ -60,6 +60,7 @@ input:not([type]) { font: inherit; color: inherit; background: var(--window); bo
 .dot.open { background: var(--open); border-color: var(--open); }
 .dot.partly { background: linear-gradient(90deg, var(--open) 50%, transparent 50%); border-color: var(--open); }
 
+.header h1 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; }
 .card > * + * { border-top: 1px solid var(--line); }

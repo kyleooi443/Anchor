@@ -64,8 +64,13 @@ function words(title, detail) {
   return box;
 }
 
+// The groups file being unreadable matters until it is fixed; other messages only until the next step.
+function clearError() {
+  $("error").textContent = listing.error ? `The groups file could not be read, so saving is off. ${listing.error}` : "";
+}
+
 async function run(command, args) {
-  $("error").textContent = "";
+  clearError();
   document.body.classList.add("busy");
   try {
     return await invoke(command, args);
@@ -81,7 +86,7 @@ async function run(command, args) {
 // Opens or closes. The rest of the window stays usable meanwhile, and the user can cancel.
 async function act(command, args) {
   if (working) return;
-  $("error").textContent = "";
+  clearError();
   setWorking(command === "open_group" ? "Opening…" : "Closing…");
   const start = heard;
   try {
@@ -117,9 +122,7 @@ function show(next) {
   shown = text;
   listing = next;
   $("setup").replaceChildren(...listing.setup.map(stepCard));
-  if (listing.error) {
-    $("error").textContent = `The groups file could not be read, so saving is off. ${listing.error}`;
-  }
+  if (listing.error) clearError();
   draw();
 }
 
@@ -161,7 +164,14 @@ function updateCard(version) {
   return card;
 }
 
+let back = -1; // the button in the details that had the keyboard focus, counted from the last
+
 function draw() {
+  const focused = document.activeElement;
+  const inList = $("groups").contains(focused);
+  const buttons = () => [...$("detail").querySelectorAll("button")].reverse();
+  // While something opens or closes the buttons are off, so the place is kept until they are back.
+  if (focused !== document.body) back = buttons().indexOf(focused);
   // Saving waits too: it would be refused while windows open or close.
   $("new").disabled = $("save").disabled = $("update").disabled = Boolean(listing.error || working);
   if (!listing.groups.some(({ group }) => group.id === selected)) selected = listing.groups[0]?.group.id ?? null;
@@ -176,6 +186,8 @@ function draw() {
   }));
   const current = listing.groups.find(({ group }) => group.id === selected);
   $("detail").replaceChildren(...(current ? groupDetail(current) : [emptyState()]));
+  if (inList) $("groups").querySelector("[aria-current=true]")?.focus();
+  else if (back >= 0) buttons()[back]?.focus();
 }
 
 const sentence = (text) => text[0].toUpperCase() + text.slice(1);
@@ -197,7 +209,7 @@ function groupDetail({ group, status, problem, windows, items: states }) {
   const action = (text, onclick, props) => Object.assign(button(text, onclick), { disabled: Boolean(working) }, props);
   const header = el("div", undefined, { className: "header" });
   const title = el("div", undefined, { className: "grow" });
-  title.append(el("h1", group.name), el("span", sentence(status), { className: "caption" }));
+  title.append(el("h1", group.name, { title: group.name }), el("span", sentence(status), { className: "caption" }));
   const main = status === "open" ? action("Close", () => close("ask")) : action("Open", () => open());
   main.className = "primary";
   header.append(title, action("Edit…", () => edit(group, windows)));
@@ -222,7 +234,8 @@ function groupDetail({ group, status, problem, windows, items: states }) {
   box.append(...problem.messages.map((m) => el("p", m)));
   if (problem.extra_tabs.length) {
     box.append(el("p", "These tabs were added since the group was saved:"),
-      ...problem.extra_tabs.map((tab) => el("p", tab, { className: "caption" })),
+      ...problem.extra_tabs.slice(0, 5).map((tab) => el("p", tab, { className: "caption clip", title: tab })),
+      ...(problem.extra_tabs.length > 5 ? [el("p", `and ${problem.extra_tabs.length - 5} more`, { className: "caption" })] : []),
       action("Update Group and Close", () => close("update", about)),
       action("Keep Window Open", () => close("keep", about)),
       action("Close Without Saving", () => close("close", about)));
@@ -346,11 +359,35 @@ function showEditor(group, rows) {
   $("sidebar").inert = true; // choosing another group would lose the edit
   $("new-version").hidden = true; // so would updating
   $("editor").hidden = false;
+  editing.start = typed();
   $("name").focus();
+}
+
+// What the user would lose by leaving.
+const typed = () => JSON.stringify([$("name").value, $("close-others").checked,
+  editing.rows.map(({ saved, ticked, draft }) => [saved, ticked, draft ?? ""])]);
+
+function ask(title, text, yes, no = "Cancel") {
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  $("confirm-yes").textContent = yes;
+  $("confirm-no").textContent = no;
+  $("confirm").returnValue = ""; // Escape would leave the last answer
+  $("confirm").showModal();
+  // The last question can report its closing late, while this one is already open.
+  return new Promise((done) => { $("confirm").onclose = () => { if (!$("confirm").open) done($("confirm").returnValue === "yes"); }; });
+}
+
+async function leave() {
+  const current = editing;
+  if (!current || $("confirm").open) return;
+  if (typed() !== current.start && !await ask("Discard your changes?", "This group has changes you haven’t saved.", "Discard", "Keep Editing")) return;
+  if (editing === current) showList();
 }
 
 function showList() {
   editing = null;
+  clearError(); // it was about the edit
   $("editor").hidden = true;
   $("sidebar").inert = false;
   $("new-version").hidden = false;
@@ -390,7 +427,7 @@ async function saveScreen() {
 }
 
 $("new").onclick = saveScreen;
-$("cancel").onclick = showList;
+$("cancel").onclick = leave;
 $("update").onclick = async () => {
   const current = editing;
   if (!current) return;
@@ -417,14 +454,9 @@ $("add").onkeydown = (event) => {
   event.preventDefault();
   $("add").showPicker();
 };
-$("delete").onclick = () => {
+$("delete").onclick = async () => {
   if (!editing || $("confirm").open) return;
-  $("confirm-title").textContent = `Delete “${editing.name}”?`;
-  $("confirm").returnValue = ""; // Escape would leave the last answer
-  $("confirm").showModal();
-};
-$("confirm").onclose = async () => {
-  if ($("confirm").returnValue !== "delete" || !editing) return;
+  if (!await ask(`Delete “${editing.name}”?`, "Its open windows stay open. You can’t undo this.", "Delete") || !editing) return;
   await run("delete_group", { id: editing.id });
   showList();
   await refresh();
@@ -452,7 +484,10 @@ $("editor").onsubmit = async (event) => {
 };
 
 window.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && editing && !$("confirm").open) showList();
+  if (event.key === "Escape" && editing && !$("confirm").open) {
+    event.preventDefault(); // it would also close the question
+    if (!event.repeat) leave();
+  }
   if (event.key.toLowerCase() === "n" && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
     saveScreen();
